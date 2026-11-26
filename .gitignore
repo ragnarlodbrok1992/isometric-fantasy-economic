@@ -1,0 +1,6 @@
+.build/
+tags
+compiled/
+.claude/
+CLAUDE.md
+
