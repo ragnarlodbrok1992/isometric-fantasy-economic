@@ -13,6 +13,10 @@ window : HWND;
 WINDOW_WIDTH  : s32 = 1280;
 WINDOW_HEIGHT : s32 = 720;
 
+DEBUG          :: true;
+ASSERT_ON_FAIL :: true;
+BREAK_ON_ERROR :: false;
+FRAME_COUNT    : u32 : 2;
 
 main :: () {
   print("Hello from Isometric Fantasy Economic!\n");
@@ -25,6 +29,13 @@ main :: () {
 
     for Input.events_this_frame {
       if it.type == .QUIT then quit_engine = true;
+
+      if it.type == .KEYBOARD {
+        if it.key_code == {
+        case .ESCAPE;
+          if it.key_pressed quit_engine = true;
+        }
+      }
     }
 
     draw_one_frame();
