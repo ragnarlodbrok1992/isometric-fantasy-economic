@@ -4,9 +4,10 @@
 Window :: #import "Window_Creation";
 Input  :: #import "Input";
 
-#load "renderer_d3d12.jai";
-#load "shaders.jai";
-#load "rendering.jai";
+#load "graphics/renderer_d3d12.jai";
+#load "graphics/shaders.jai";
+#load "graphics/rendering.jai";
+#load "graphics/graphics_entities.jai";
 
 WINDOW_TITLE :: "Isometric Fantasy Economic";
 
@@ -19,17 +20,6 @@ ASSERT_ON_FAIL :: true;
 BREAK_ON_ERROR :: false;
 
 // Entities - game
-
-// Entities - graphics
-triangle :: struct {
-    // Defaults to the "hello world" triangle: NDC positions, clockwise (front-facing).
-    vertices: [3] Vertex_NDC = .[
-        .{.[ 0.0,  0.5], .[1, 0, 0]},
-        .{.[ 0.5, -0.5], .[0, 1, 0]},
-        .{.[-0.5, -0.5], .[0, 0, 1]},
-    ];
-    mesh: Vertex_Buffer;  // GPU copy of vertices, made by create_ndc_mesh.
-}
 
 // Entry function
 main :: () {
@@ -53,6 +43,11 @@ main :: () {
     if !mesh_ok return;
     defer renderer_destroy_vertex_buffer(*renderer, *hello_triangle.mesh);
 
+    hello_quad: quad;
+    hello_quad.mesh, mesh_ok = create_ndc_mesh(*renderer, hello_quad.vertices);
+    if !mesh_ok return;
+    defer renderer_destroy_vertex_buffer(*renderer, *hello_quad.mesh);
+
     // Running the engine
     quit_engine := false;
     while !quit_engine {
@@ -75,6 +70,7 @@ main :: () {
         if renderer_begin_frame(*renderer, CLEAR_COLOR) {
             defer renderer_end_frame(*renderer);
             draw_ndc_mesh(*renderer, hello_triangle.mesh);
+            draw_ndc_mesh(*renderer, hello_quad.mesh);  // Drawn last, so it's on top.
         }
     }
 }
