@@ -556,7 +556,104 @@ print_debug_msgs :: (d3d12_info_queue:*ID3D12InfoQueue) {
     ID3D12InfoQueue_ClearStoredMessages(d3d12_info_queue);
 }
 
-render_context_present :: () {}
+render_context_present :: () {
+    ctx_present_counter += 1;
+    ID3D12CommandQueue_Signal(d3d12_queue, d3d12_present_fence, ctx_present_counter);
+    if ID3D12Fence_GetCompletedValue(d3d12_present_fence) < ctx_present_counter {
+        ID3D12Fence_SetEventOnCompletion(d3d12_present_fence, ctx_present_counter, d3d12_present_event);
+        WaitForSingleObject(d3d12_present_event, 0xffff_ffff);
+    }
+    hr: HRESULT;
+    if VSYNC {
+        hr = IDXGISwapChain_Present(xx d3d12_swapchain, 1, 0);
+    } else {
+        hr = IDXGISwapChain_Present(xx d3d12_swapchain, 0, 0);
+    }
+    #if DEBUG assert(hr == S_OK);
+
+    ctx_active_buffer_index = IDXGISwapChain3_GetCurrentBackBufferIndex(d3d12_swapchain);
+}
+
+draw_one_frame :: () {
+    {
+        wait_value: u64;
+        if submit_counter < FRAME_COUNT {
+            wait_value = 0;
+        } else {
+            wait_value = (submit_counter - FRAME_COUNT) + 1;
+        }
+        if ID3D12Fence_GetCompletedValue(d3d12_submit_fence) < wait_value {
+            ID3D12Fence_SetEventOnCompletion(d3d12_submit_fence, wait_value, d3d12_submit_event);
+            WaitForSingleObject(d3d12_submit_event, 0xffff_ffff);
+        }
+    }
+
+    result: HRESULT;
+    cmd_list := d3d12_command_lists[active_frame_index];
+
+    result = ID3D12CommandAllocator_Reset(d3d12_command_allocator);
+    #if DEBUG assert(S_OK == result);
+    result = ID3D12GraphicsCommandList_Reset(cmd_list, d3d12_command_allocator, d3d12_pipeline_state);
+    #if DEBUG assert(S_OK == result);
+    {
+        ID3D12GraphicsCommandList_SetGraphicsRootSignature(cmd_list, d3d12_root_signature);
+        ID3D12GraphicsCommandList_IASetPrimitiveTopology  (cmd_list, .TRIANGLELIST);
+
+        viewport: D3D12_VIEWPORT;
+        viewport.TopLeftX = 0.0;
+        viewport.TopLeftY = 0.0;
+        viewport.Width    = xx WINDOW_WIDTH;
+        viewport.Height   = xx WINDOW_HEIGHT;
+        viewport.MinDepth = 0.0;
+        viewport.MaxDepth = 1.0;
+        ID3D12GraphicsCommandList_RSSetViewports(cmd_list, 1, *viewport);
+
+        surface_size: D3D12_RECT;
+        surface_size.left   = 0;
+        surface_size.top    = 0;
+        surface_size.right  = xx WINDOW_WIDTH;
+        surface_size.bottom = xx WINDOW_HEIGHT;
+        ID3D12GraphicsCommandList_RSSetScissorRects(cmd_list, 1, *surface_size);
+
+        rt_barrier: D3D12_RESOURCE_BARRIER;
+        rt_barrier.Type                   = .TRANSITION;
+        rt_barrier.Flags                  = .NONE;
+        rt_barrier.Transition.pResource   = d3d12_rtvs[ctx_active_buffer_index];
+        rt_barrier.Transition.StateBefore = .PRESENT;
+        rt_barrier.Transition.StateAfter  = .RENDER_TARGET;
+        rt_barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        ID3D12GraphicsCommandList_ResourceBarrier(cmd_list, 1, *rt_barrier);
+
+        rtv_handle: D3D12_CPU_DESCRIPTOR_HANDLE = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(d3d12_rtv_heap);
+        rtv_handle.ptr = rtv_handle.ptr + (ctx_active_buffer_index * d3d12_rtv_heap_inc_size);
+        ID3D12GraphicsCommandList_OMSetRenderTargets(cmd_list, 1, *rtv_handle, .FALSE, null);
+
+        clear_color := float.[0.1, 0.2, 0.4, 1.0];
+        ID3D12GraphicsCommandList_ClearRenderTargetView(cmd_list, rtv_handle, *clear_color, 0, null);
+
+        ID3D12GraphicsCommandList_DrawInstanced(cmd_list, 3, 1, 0, 0);
+
+        present_barrier: D3D12_RESOURCE_BARRIER;
+        present_barrier.Type                   = .TRANSITION;
+        present_barrier.Flags                  = .NONE;
+        present_barrier.Transition.pResource   = d3d12_rtvs[ctx_active_buffer_index];
+        present_barrier.Transition.StateBefore = .RENDER_TARGET;
+        present_barrier.Transition.StateAfter  = .PRESENT;
+        present_barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        ID3D12GraphicsCommandList_ResourceBarrier(cmd_list, 1, *present_barrier);
+    }
+    result = ID3D12GraphicsCommandList_Close(cmd_list);
+    #if DEBUG assert(S_OK == result);
+
+    {
+        submit_counter += 1;
+        ID3D12CommandQueue_ExecuteCommandLists(d3d12_queue, 1, xx *d3d12_command_lists[active_frame_index]);
+        ID3D12CommandQueue_Signal(d3d12_queue, d3d12_submit_fence, submit_counter);
+        active_frame_index = (active_frame_index+1) % FRAME_COUNT;
+    }
+
+    render_context_present();
+}
 
 // Entry function
 main :: () {
@@ -592,5 +689,3 @@ main :: () {
     draw_one_frame();
   }
 }
-
-draw_one_frame :: () {} // Empty for now
