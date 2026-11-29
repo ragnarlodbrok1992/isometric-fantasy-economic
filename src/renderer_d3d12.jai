@@ -1,0 +1,606 @@
+// D3D12 renderer: lifetime (init/shutdown/resize) and frame rendering (begin/end frame).
+// Loaded from the main file with #load.
+
+#import "Basic";
+#import "Windows";
+#import "dxgi";
+#import "d3d12"()(INCLUDE_DEBUG_BINDINGS = true);
+#import "d3d_compiler";
+#import "Windows_Utf8";
+
+FRAME_COUNT                : u32 : 2;
+MAX_SWAPCHAIN_BUFFER_COUNT :: 3;
+BACKBUFFER_FORMAT          :: DXGI_FORMAT.R8G8B8A8_UNORM;
+RTV_FORMAT                 :: DXGI_FORMAT.R8G8B8A8_UNORM_SRGB;
+
+Renderer_Config :: struct {
+    vsync: bool = false;
+}
+
+Renderer :: struct {
+    config: Renderer_Config;
+    hwnd:   HWND;
+    width:  u32;
+    height: u32;
+
+    // Device
+    factory:       *IDXGIFactory4;
+    adapter:       *IDXGIAdapter1;
+    device:        *ID3D12Device;
+    queue:         *ID3D12CommandQueue;
+    info_queue:    *ID3D12InfoQueue;
+    idle_fence:    *ID3D12Fence;
+    idle_event:    HANDLE;
+
+    // Surface (rebuilt on resize)
+    swapchain:           *IDXGISwapChain3;
+    buffer_count:        u32;
+    backbuffers:         [MAX_SWAPCHAIN_BUFFER_COUNT] *ID3D12Resource;
+    rtv_heap:            *ID3D12DescriptorHeap;
+    rtv_heap_inc_size:   u32;
+    active_buffer_index: u32;
+    present_fence:       *ID3D12Fence;
+    present_event:       HANDLE;
+    present_counter:     u64;
+
+    // Pipeline (game content, for now owned here)
+    root_signature: *ID3D12RootSignature;
+    pipeline_state: *ID3D12PipelineState;
+
+    // Command encoding
+    command_allocator:  *ID3D12CommandAllocator;
+    command_lists:      [FRAME_COUNT] *ID3D12GraphicsCommandList;
+    submit_fence:       *ID3D12Fence;
+    submit_event:       HANDLE;
+    submit_counter:     u64;
+    active_frame_index: u32;
+
+    // Valid between renderer_begin_frame and renderer_end_frame
+    cmd: *ID3D12GraphicsCommandList;
+}
+
+// ---------------------------------------------------------------------------
+// Part 1: lifetime
+// ---------------------------------------------------------------------------
+
+renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, shader_source: string, config := Renderer_Config.{}) -> bool {
+    r.config = config;
+    r.hwnd   = hwnd;
+    r.width  = width;
+    r.height = height;
+
+    ok := init_backend(r)
+       && init_device(r)
+       && init_render_context(r)
+       && init_pipeline(r, shader_source)
+       && init_command_encoder(r);
+
+    if !ok renderer_shutdown(r);
+    return ok;
+}
+
+// Safe to call after a partial init: every release checks for null.
+renderer_shutdown :: (r: *Renderer) {
+    queue_wait_idle(r);
+    deinit_command_encoder(r);
+    deinit_pipeline(r);
+    deinit_render_context(r);
+    deinit_device(r);
+    deinit_backend(r);
+}
+
+renderer_resize :: (r: *Renderer, width: u32, height: u32) {
+    if width == r.width && height == r.height return;
+    r.width  = width;
+    r.height = height;
+    if width == 0 || height == 0 return;  // Minimized: keep the old buffers, skip frames.
+
+    queue_wait_idle(r);
+    release_backbuffers(r);
+
+    hr := IDXGISwapChain_ResizeBuffers(xx r.swapchain, 0, width, height, .UNKNOWN, 0);
+    #if DEBUG assert(hr == S_OK, "swapchain.ResizeBuffers failed.");
+
+    if !create_backbuffer_views(r) {
+        #if ASSERT_ON_FAIL assert(false, "create_backbuffer_views failed after resize.");
+    }
+    r.active_buffer_index = IDXGISwapChain3_GetCurrentBackBufferIndex(r.swapchain);
+    log("Renderer resized to %x%", width, height);
+}
+
+// ---------------------------------------------------------------------------
+// Part 2: frame rendering
+// ---------------------------------------------------------------------------
+
+// Returns false when nothing should be drawn (e.g. minimized window).
+renderer_begin_frame :: (r: *Renderer, clear_color: [4] float) -> bool {
+    if r.width == 0 || r.height == 0 return false;
+
+    // Wait until the command list for this frame slot is no longer in use.
+    wait_value: u64 = 0;
+    if r.submit_counter >= FRAME_COUNT  wait_value = (r.submit_counter - FRAME_COUNT) + 1;
+    wait_for_fence(r.submit_fence, r.submit_event, wait_value);
+
+    r.cmd = r.command_lists[r.active_frame_index];
+
+    hr := ID3D12CommandAllocator_Reset(r.command_allocator);
+    #if DEBUG assert(S_OK == hr);
+    hr = ID3D12GraphicsCommandList_Reset(r.cmd, r.command_allocator, null);
+    #if DEBUG assert(S_OK == hr);
+
+    viewport: D3D12_VIEWPORT;
+    viewport.Width    = xx r.width;
+    viewport.Height   = xx r.height;
+    viewport.MaxDepth = 1.0;
+    ID3D12GraphicsCommandList_RSSetViewports(r.cmd, 1, *viewport);
+
+    scissor: D3D12_RECT;
+    scissor.right  = xx r.width;
+    scissor.bottom = xx r.height;
+    ID3D12GraphicsCommandList_RSSetScissorRects(r.cmd, 1, *scissor);
+
+    transition_backbuffer(r, .PRESENT, .RENDER_TARGET);
+
+    rtv_handle := current_rtv_handle(r);
+    ID3D12GraphicsCommandList_OMSetRenderTargets(r.cmd, 1, *rtv_handle, .FALSE, null);
+    color := clear_color;
+    ID3D12GraphicsCommandList_ClearRenderTargetView(r.cmd, rtv_handle, *color, 0, null);
+    return true;
+}
+
+renderer_end_frame :: (r: *Renderer) {
+    transition_backbuffer(r, .RENDER_TARGET, .PRESENT);
+
+    hr := ID3D12GraphicsCommandList_Close(r.cmd);
+    #if DEBUG assert(S_OK == hr);
+
+    r.submit_counter += 1;
+    ID3D12CommandQueue_ExecuteCommandLists(r.queue, 1, xx *r.cmd);
+    ID3D12CommandQueue_Signal(r.queue, r.submit_fence, r.submit_counter);
+    r.active_frame_index = (r.active_frame_index + 1) % FRAME_COUNT;
+    r.cmd = null;
+
+    present(r);
+}
+
+// ---------------------------------------------------------------------------
+// Internals
+// ---------------------------------------------------------------------------
+
+#scope_file
+
+wait_for_fence :: (fence: *ID3D12Fence, event: HANDLE, value: u64) {
+    if ID3D12Fence_GetCompletedValue(fence) < value {
+        ID3D12Fence_SetEventOnCompletion(fence, value, event);
+        WaitForSingleObject(event, INFINITE);
+    }
+}
+
+queue_wait_idle :: (r: *Renderer) {
+    if !r.queue || !r.idle_fence || !r.idle_event return;
+    signal_value := ID3D12Fence_GetCompletedValue(r.idle_fence) + 1;
+    ID3D12CommandQueue_Signal(r.queue, r.idle_fence, signal_value);
+    wait_for_fence(r.idle_fence, r.idle_event, signal_value);
+}
+
+present :: (r: *Renderer) {
+    // Still waits for the whole GPU every frame, like before the split.
+    // This is what makes the single command allocator safe.
+    r.present_counter += 1;
+    ID3D12CommandQueue_Signal(r.queue, r.present_fence, r.present_counter);
+    wait_for_fence(r.present_fence, r.present_event, r.present_counter);
+
+    sync_interval: u32 = ifx r.config.vsync then cast(u32) 1 else 0;
+    hr := IDXGISwapChain_Present(xx r.swapchain, sync_interval, 0);
+    #if DEBUG assert(hr == S_OK);
+
+    r.active_buffer_index = IDXGISwapChain3_GetCurrentBackBufferIndex(r.swapchain);
+}
+
+current_rtv_handle :: (r: *Renderer) -> D3D12_CPU_DESCRIPTOR_HANDLE {
+    handle := ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(r.rtv_heap);
+    handle.ptr += r.active_buffer_index * r.rtv_heap_inc_size;
+    return handle;
+}
+
+transition_backbuffer :: (r: *Renderer, before: D3D12_RESOURCE_STATES, after: D3D12_RESOURCE_STATES) {
+    barrier: D3D12_RESOURCE_BARRIER;
+    barrier.Type                   = .TRANSITION;
+    barrier.Flags                  = .NONE;
+    barrier.Transition.pResource   = r.backbuffers[r.active_buffer_index];
+    barrier.Transition.StateBefore = before;
+    barrier.Transition.StateAfter  = after;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    ID3D12GraphicsCommandList_ResourceBarrier(r.cmd, 1, *barrier);
+}
+
+init_backend :: (r: *Renderer) -> bool {
+    log("init_backend...");
+    dxgi_factory_flags: u32 = 0;
+
+    #if DEBUG {
+        debug_interface: *ID3D12Debug1;
+        if SUCCEEDED(D3D12GetDebugInterface(*uid(ID3D12Debug1_UUID), xx *debug_interface)) {
+            ID3D12Debug1_EnableDebugLayer(debug_interface);
+            IUnknown_Release(debug_interface);
+            dxgi_factory_flags |= DXGI_CREATE_FACTORY_DEBUG;
+        }
+    }
+
+    if CreateDXGIFactory2(dxgi_factory_flags, *uid(IDXGIFactory4_UUID), xx *r.factory) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "CreateDXGIFactory2 failed.");
+        return false;
+    }
+
+    best_vram: SIZE_T = 0;
+    adapter_index: u32 = 0;
+    while true {
+        adapter: *IDXGIAdapter1;
+        if FAILED(IDXGIFactory1_EnumAdapters1(r.factory, adapter_index, *adapter)) break;
+        adapter_index += 1;
+
+        desc: DXGI_ADAPTER_DESC1;
+        IDXGIAdapter1_GetDesc1(adapter, *desc);
+
+        software_adapter := (desc.Flags & cast(u32) DXGI_ADAPTER_FLAG.SOFTWARE) != 0;
+        supports_d3d12   := D3D12CreateDevice(adapter, .D3D_FEATURE_LEVEL_12_0, *uid(ID3D12Device_UUID), null) == 0x1;
+
+        if !software_adapter && supports_d3d12 && (!r.adapter || desc.DedicatedVideoMemory > best_vram) {
+            if r.adapter IUnknown_Release(r.adapter);
+            r.adapter = adapter;
+            best_vram = desc.DedicatedVideoMemory;
+        } else {
+            IUnknown_Release(adapter);
+        }
+    }
+
+    if !r.adapter {
+        log("No hardware D3D12 adapter found, falling back to WARP.");
+        if IDXGIFactory4_EnumWarpAdapter(r.factory, *uid(IDXGIAdapter1_UUID), xx *r.adapter) != S_OK  r.adapter = null;
+    }
+    if !r.adapter {
+        #if ASSERT_ON_FAIL assert(false, "No D3D12 adapter.");
+        return false;
+    }
+
+    adapter_desc: DXGI_ADAPTER_DESC1;
+    IDXGIAdapter1_GetDesc1(r.adapter, *adapter_desc);
+    adapter_name := wide_to_utf8(cast(*u16) adapter_desc.Description.data,, temp);
+    is_software  := (adapter_desc.Flags & cast(u32) DXGI_ADAPTER_FLAG.SOFTWARE) != 0;
+    log("Adapter: % (vendor 0x%, VRAM % MB, software: %)", adapter_name, formatInt(adapter_desc.VendorId, base = 16), adapter_desc.DedicatedVideoMemory / (1024 * 1024), is_software);
+
+    log("init_backend... done");
+    return true;
+}
+
+init_device :: (r: *Renderer) -> bool {
+    log("init_device...");
+    if D3D12CreateDevice(r.adapter, .D3D_FEATURE_LEVEL_12_0, *uid(ID3D12Device_UUID), xx *r.device) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "D3D12CreateDevice failed.");
+        return false;
+    }
+
+    #if DEBUG {
+        if SUCCEEDED(IUnknown_QueryInterface(r.device, *uid(ID3D12InfoQueue_UUID), xx *r.info_queue)) {
+            #if BREAK_ON_ERROR {
+                ID3D12InfoQueue_SetBreakOnSeverity(r.info_queue, .CORRUPTION, .TRUE);
+                ID3D12InfoQueue_SetBreakOnSeverity(r.info_queue, .ERROR, .TRUE);
+            }
+
+            size := ID3D12InfoQueue_GetStorageFilterStackSize(r.info_queue);
+            while size > 1 {
+                ID3D12InfoQueue_ClearStorageFilter(r.info_queue);
+                size = ID3D12InfoQueue_GetStorageFilterStackSize(r.info_queue);
+            }
+
+            size = ID3D12InfoQueue_GetRetrievalFilterStackSize(r.info_queue);
+            while size > 1 {
+                ID3D12InfoQueue_ClearRetrievalFilter(r.info_queue);
+                size = ID3D12InfoQueue_GetRetrievalFilterStackSize(r.info_queue);
+            }
+
+            ID3D12InfoQueue_ClearStoredMessages(r.info_queue);
+            ID3D12InfoQueue_SetMuteDebugOutput(r.info_queue, .FALSE);
+        } else {
+            log_error("device.QueryInterface(ID3D12InfoQueue) failed.");
+        }
+    }
+
+    queue_desc: D3D12_COMMAND_QUEUE_DESC;
+    queue_desc.Flags = .NONE;
+    queue_desc.Type  = .DIRECT;
+    if ID3D12Device_CreateCommandQueue(r.device, *queue_desc, *uid(ID3D12CommandQueue_UUID), xx *r.queue) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateCommandQueue failed.");
+        return false;
+    }
+
+    if ID3D12Device_CreateFence(r.device, 0, .NONE, *uid(ID3D12Fence_UUID), xx *r.idle_fence) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateFence failed.");
+        return false;
+    }
+
+    r.idle_event = CreateEventW(null, 0, 0, null);
+    if !r.idle_event {
+        #if ASSERT_ON_FAIL assert(false, "CreateEventW failed.");
+        return false;
+    }
+
+    log("init_device... done");
+    return true;
+}
+
+create_backbuffer_views :: (r: *Renderer) -> bool {
+    rtv_handle := ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(r.rtv_heap);
+    for n: 0..r.buffer_count-1 {
+        if IDXGISwapChain_GetBuffer(r.swapchain, xx n, *uid(ID3D12Resource_UUID), xx *r.backbuffers[n]) != S_OK  return false;
+
+        rtv_desc: D3D12_RENDER_TARGET_VIEW_DESC;
+        rtv_desc.ViewDimension = .TEXTURE2D;
+        rtv_desc.Format        = RTV_FORMAT;
+        ID3D12Device_CreateRenderTargetView(r.device, r.backbuffers[n], *rtv_desc, rtv_handle);
+        rtv_handle.ptr += r.rtv_heap_inc_size;
+    }
+    return true;
+}
+
+release_backbuffers :: (r: *Renderer) {
+    for * r.backbuffers {
+        if it.* { IUnknown_Release(it.*); it.* = null; }
+    }
+}
+
+init_render_context :: (r: *Renderer) -> bool {
+    log("init_render_context...");
+    r.buffer_count = ifx r.config.vsync then cast(u32) 2 else 3;
+
+    swap_chain_desc: DXGI_SWAP_CHAIN_DESC1;
+    swap_chain_desc.BufferCount      = r.buffer_count;
+    swap_chain_desc.Width            = r.width;
+    swap_chain_desc.Height           = r.height;
+    swap_chain_desc.Format           = BACKBUFFER_FORMAT;
+    swap_chain_desc.BufferUsage      = .RENDER_TARGET_OUTPUT;
+    swap_chain_desc.SwapEffect       = .FLIP_SEQUENTIAL;
+    swap_chain_desc.SampleDesc.Count = 1;
+
+    if IDXGIFactory2_CreateSwapChainForHwnd(r.factory, xx r.queue, r.hwnd, *swap_chain_desc, null, null, xx *r.swapchain) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "factory.CreateSwapChainForHwnd failed.");
+        return false;
+    }
+
+    IDXGIFactory_MakeWindowAssociation(r.factory, r.hwnd, xx DXGI_MWA.NO_ALT_ENTER);
+
+    rtv_heap_desc: D3D12_DESCRIPTOR_HEAP_DESC;
+    rtv_heap_desc.NumDescriptors = r.buffer_count;
+    rtv_heap_desc.Type           = .RTV;
+    rtv_heap_desc.Flags          = .NONE;
+    if ID3D12Device_CreateDescriptorHeap(r.device, *rtv_heap_desc, *uid(ID3D12DescriptorHeap_UUID), xx *r.rtv_heap) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateDescriptorHeap failed.");
+        return false;
+    }
+    r.rtv_heap_inc_size = ID3D12Device_GetDescriptorHandleIncrementSize(r.device, .RTV);
+
+    if !create_backbuffer_views(r) {
+        #if ASSERT_ON_FAIL assert(false, "swapchain.GetBuffer failed.");
+        return false;
+    }
+    r.active_buffer_index = IDXGISwapChain3_GetCurrentBackBufferIndex(r.swapchain);
+
+    if ID3D12Device_CreateFence(r.device, 0, .NONE, *uid(ID3D12Fence_UUID), xx *r.present_fence) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateFence failed.");
+        return false;
+    }
+
+    r.present_event = CreateEventW(null, 0, 0, null);
+    if !r.present_event {
+        #if ASSERT_ON_FAIL assert(false, "CreateEventW failed.");
+        return false;
+    }
+
+    log("init_render_context... done");
+    return true;
+}
+
+init_pipeline :: (r: *Renderer, shader_source: string) -> bool {
+    log("init_pipeline...");
+    root_signature_desc: D3D12_ROOT_SIGNATURE_DESC;
+    signature: *ID3DBlob;
+    error:     *ID3DBlob;
+    if D3D12SerializeRootSignature(*root_signature_desc, .D3D_ROOT_SIGNATURE_VERSION_1, *signature, *error) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "D3D12SerializeRootSignature failed.");
+        return false;
+    }
+    defer IUnknown_Release(signature);
+
+    if ID3D12Device_CreateRootSignature(r.device, 0, ID3D10Blob_GetBufferPointer(signature), ID3D10Blob_GetBufferSize(signature), *uid(ID3D12RootSignature_UUID), xx *r.root_signature) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateRootSignature failed.");
+        return false;
+    }
+
+    vs_bytecode, vs_success := compile_shader(shader_source, "VSMain", "vs_5_0");
+    defer free(vs_bytecode);
+    ps_bytecode, ps_success := compile_shader(shader_source, "PSMain", "ps_5_0");
+    defer free(ps_bytecode);
+    if !vs_success || !ps_success {
+        #if ASSERT_ON_FAIL assert(false, "compile_shader failed.");
+        return false;
+    }
+
+    de: D3D12_GRAPHICS_PIPELINE_STATE_DESC;
+    de.pRootSignature     = r.root_signature;
+    de.VS.pShaderBytecode = vs_bytecode.data;
+    de.VS.BytecodeLength  = xx vs_bytecode.count;
+    de.PS.pShaderBytecode = ps_bytecode.data;
+    de.PS.BytecodeLength  = xx ps_bytecode.count;
+
+    de.PrimitiveTopologyType = .TRIANGLE;
+    de.IBStripCutValue       = .DISABLED;
+
+    de.BlendState.AlphaToCoverageEnable  = .FALSE;
+    de.BlendState.IndependentBlendEnable = .FALSE;
+    for i: 0..7 {
+        de.BlendState.RenderTarget[i].LogicOpEnable  = .FALSE;
+        de.BlendState.RenderTarget[i].LogicOp        = .CLEAR;
+        de.BlendState.RenderTarget[i].BlendEnable    = .FALSE;
+        de.BlendState.RenderTarget[i].SrcBlend       = .ONE;
+        de.BlendState.RenderTarget[i].DestBlend      = .ZERO;
+        de.BlendState.RenderTarget[i].BlendOp        = .ADD;
+        de.BlendState.RenderTarget[i].SrcBlendAlpha  = .ONE;
+        de.BlendState.RenderTarget[i].DestBlendAlpha = .ZERO;
+        de.BlendState.RenderTarget[i].BlendOpAlpha   = .ADD;
+        de.BlendState.RenderTarget[i].RenderTargetWriteMask = cast(u8) D3D12_COLOR_WRITE_ENABLE.ALL;
+    }
+
+    de.RasterizerState.FillMode              = .SOLID;
+    de.RasterizerState.CullMode              = .BACK;
+    de.RasterizerState.FrontCounterClockwise = .FALSE;
+    de.RasterizerState.DepthClipEnable       = .FALSE;
+    de.RasterizerState.DepthBias             = D3D12_DEFAULT_DEPTH_BIAS;
+    de.RasterizerState.DepthBiasClamp        = D3D12_DEFAULT_DEPTH_BIAS_CLAMP;
+    de.RasterizerState.SlopeScaledDepthBias  = D3D12_DEFAULT_SLOPE_SCALED_DEPTH_BIAS;
+    de.RasterizerState.AntialiasedLineEnable = .FALSE;
+    de.RasterizerState.MultisampleEnable     = .FALSE;
+
+    de.SampleDesc.Count = 1;
+    de.SampleMask       = 0xffff_ffff;
+
+    de.DepthStencilState.DepthEnable   = .FALSE;
+    de.DepthStencilState.StencilEnable = .FALSE;
+
+    de.NumRenderTargets = 1;
+    de.RTVFormats[0]    = RTV_FORMAT;
+
+    if ID3D12Device_CreateGraphicsPipelineState(r.device, *de, *uid(ID3D12PipelineState_UUID), xx *r.pipeline_state) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateGraphicsPipelineState failed.");
+        return false;
+    }
+
+    log("init_pipeline... done");
+    return true;
+}
+
+init_command_encoder :: (r: *Renderer) -> bool {
+    log("init_command_encoder...");
+    if ID3D12Device_CreateCommandAllocator(r.device, .DIRECT, *uid(ID3D12CommandAllocator_UUID), xx *r.command_allocator) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateCommandAllocator failed.");
+        return false;
+    }
+
+    for i: 0..FRAME_COUNT-1 {
+        if ID3D12Device_CreateCommandList(r.device, 0, .DIRECT, r.command_allocator, null, *uid(ID3D12GraphicsCommandList_UUID), xx *r.command_lists[i]) != S_OK {
+            #if ASSERT_ON_FAIL assert(false, "device.CreateCommandList failed.");
+            return false;
+        }
+        ID3D12GraphicsCommandList_Close(r.command_lists[i]);
+    }
+
+    if ID3D12Device_CreateFence(r.device, 0, .NONE, *uid(ID3D12Fence_UUID), xx *r.submit_fence) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateFence failed.");
+        return false;
+    }
+
+    r.submit_event = CreateEventW(null, 0, 0, null);
+    if !r.submit_event {
+        #if ASSERT_ON_FAIL assert(false, "CreateEventW failed.");
+        return false;
+    }
+
+    log("init_command_encoder... done");
+    return true;
+}
+
+deinit_backend :: (r: *Renderer) {
+    log("deinit_backend");
+    if r.adapter { IUnknown_Release(r.adapter); r.adapter = null; }
+    if r.factory { IUnknown_Release(r.factory); r.factory = null; }
+}
+
+deinit_device :: (r: *Renderer) {
+    log("deinit_device");
+    if r.queue      { IUnknown_Release(r.queue);      r.queue      = null; }
+    if r.idle_fence { IUnknown_Release(r.idle_fence); r.idle_fence = null; }
+    if r.idle_event { CloseHandle(r.idle_event);      r.idle_event = null; }
+
+    if r.device {
+        #if DEBUG {
+            debug_device: *ID3D12DebugDevice;
+            ok := IUnknown_QueryInterface(r.device, *uid(ID3D12DebugDevice_UUID), xx *debug_device);
+            IUnknown_Release(r.device);
+            if ok == S_OK {
+                ID3D12DebugDevice_ReportLiveDeviceObjects(debug_device, D3D12_RLDO_FLAGS.DETAIL | .IGNORE_INTERNAL);
+                IUnknown_Release(debug_device);
+                print_debug_msgs(r.info_queue);
+            }
+        } else {
+            IUnknown_Release(r.device);
+        }
+        r.device = null;
+    }
+    if r.info_queue { IUnknown_Release(r.info_queue); r.info_queue = null; }
+}
+
+deinit_render_context :: (r: *Renderer) {
+    log("deinit_render_context");
+    release_backbuffers(r);
+    if r.rtv_heap      { IUnknown_Release(r.rtv_heap);      r.rtv_heap      = null; }
+    if r.swapchain     { IUnknown_Release(r.swapchain);     r.swapchain     = null; }
+    if r.present_fence { IUnknown_Release(r.present_fence); r.present_fence = null; }
+    if r.present_event { CloseHandle(r.present_event);      r.present_event = null; }
+}
+
+deinit_pipeline :: (r: *Renderer) {
+    log("deinit_pipeline");
+    if r.pipeline_state { IUnknown_Release(r.pipeline_state); r.pipeline_state = null; }
+    if r.root_signature { IUnknown_Release(r.root_signature); r.root_signature = null; }
+}
+
+deinit_command_encoder :: (r: *Renderer) {
+    log("deinit_command_encoder");
+    for * r.command_lists {
+        if it.* { IUnknown_Release(it.*); it.* = null; }
+    }
+    if r.command_allocator { IUnknown_Release(r.command_allocator); r.command_allocator = null; }
+    if r.submit_fence      { IUnknown_Release(r.submit_fence);      r.submit_fence      = null; }
+    if r.submit_event      { CloseHandle(r.submit_event);           r.submit_event      = null; }
+}
+
+compile_shader :: (source: string, entry_point: string, shader_model: string) -> string, bool {
+    flags := D3DCOMPILE.ENABLE_STRICTNESS;
+    #if DEBUG {
+        flags |= .DEBUG;
+        flags |= .SKIP_OPTIMIZATION;
+    }
+    defines: [] string;
+    bytecode, errors, hr := D3DCompile(source, "source", defines, null, entry_point, shader_model, xx flags, 0);
+    defer free(errors);
+
+    if FAILED(hr) {
+        free(bytecode);
+        if errors log_error("compile_shader: Error msg: %", errors);
+        return "", false;
+    }
+    return bytecode, true;
+}
+
+print_debug_msgs :: (info_queue: *ID3D12InfoQueue) {
+    if !info_queue return;
+    msgs_count := ID3D12InfoQueue_GetNumStoredMessages(info_queue);
+    if msgs_count == 0 return;
+
+    for 0..msgs_count-1 {
+        size: u64;
+        ID3D12InfoQueue_GetMessageA(info_queue, it, null, *size);
+
+        msg: *D3D12_MESSAGE = xx alloc(xx size);
+        defer free(msg);
+        ID3D12InfoQueue_GetMessageA(info_queue, it, msg, *size);
+
+        str: string;
+        str.data  = msg.pDescription;
+        str.count = xx msg.DescriptionByteLength;
+
+        print("[D3D12][%]:% - %\n", msg.Severity, msg.Category, msg.ID);
+        print("%\n", str);
+    }
+
+    ID3D12InfoQueue_ClearStoredMessages(info_queue);
+}
