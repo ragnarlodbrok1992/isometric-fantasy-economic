@@ -17,6 +17,13 @@ Renderer_Config :: struct {
     vsync: bool = false;
 }
 
+// Handle to a compiled shader + fixed-function state. Created and owned by the caller
+// (e.g. rendering.jai), but only the backend looks inside.
+Pipeline :: struct {
+    root_signature: *ID3D12RootSignature;
+    pso:            *ID3D12PipelineState;
+}
+
 Renderer :: struct {
     config: Renderer_Config;
     hwnd:   HWND;
@@ -43,10 +50,6 @@ Renderer :: struct {
     present_event:       HANDLE;
     present_counter:     u64;
 
-    // Pipeline (game content, for now owned here)
-    root_signature: *ID3D12RootSignature;
-    pipeline_state: *ID3D12PipelineState;
-
     // Command encoding
     command_allocator:  *ID3D12CommandAllocator;
     command_lists:      [FRAME_COUNT] *ID3D12GraphicsCommandList;
@@ -63,7 +66,7 @@ Renderer :: struct {
 // Part 1: lifetime
 // ---------------------------------------------------------------------------
 
-renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, shader_source: string, config := Renderer_Config.{}) -> bool {
+renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, config := Renderer_Config.{}) -> bool {
     r.config = config;
     r.hwnd   = hwnd;
     r.width  = width;
@@ -72,7 +75,6 @@ renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, shader_sour
     ok := init_backend(r)
        && init_device(r)
        && init_render_context(r)
-       && init_pipeline(r, shader_source)
        && init_command_encoder(r);
 
     if !ok renderer_shutdown(r);
@@ -83,7 +85,6 @@ renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, shader_sour
 renderer_shutdown :: (r: *Renderer) {
     queue_wait_idle(r);
     deinit_command_encoder(r);
-    deinit_pipeline(r);
     deinit_render_context(r);
     deinit_device(r);
     deinit_backend(r);
@@ -161,6 +162,33 @@ renderer_end_frame :: (r: *Renderer) {
     r.cmd = null;
 
     present(r);
+}
+
+// ---------------------------------------------------------------------------
+// Part 3: resources and draw calls (used by rendering.jai, API-neutral signatures)
+// ---------------------------------------------------------------------------
+
+renderer_create_pipeline :: (r: *Renderer, shader_source: string) -> Pipeline, bool {
+    p: Pipeline;
+    if !create_pipeline(r, shader_source, *p) {
+        release_pipeline(*p);
+        return .{}, false;
+    }
+    return p, true;
+}
+
+renderer_destroy_pipeline :: (r: *Renderer, p: *Pipeline) {
+    queue_wait_idle(r);  // The GPU may still be using it.
+    release_pipeline(p);
+}
+
+// Only valid between renderer_begin_frame and renderer_end_frame.
+renderer_draw :: (r: *Renderer, p: Pipeline, vertex_count: u32) {
+    assert(r.cmd != null, "renderer_draw called outside begin/end frame.");
+    ID3D12GraphicsCommandList_SetPipelineState        (r.cmd, p.pso);
+    ID3D12GraphicsCommandList_SetGraphicsRootSignature(r.cmd, p.root_signature);
+    ID3D12GraphicsCommandList_IASetPrimitiveTopology  (r.cmd, .TRIANGLELIST);
+    ID3D12GraphicsCommandList_DrawInstanced           (r.cmd, vertex_count, 1, 0, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -400,8 +428,8 @@ init_render_context :: (r: *Renderer) -> bool {
     return true;
 }
 
-init_pipeline :: (r: *Renderer, shader_source: string) -> bool {
-    log("init_pipeline...");
+create_pipeline :: (r: *Renderer, shader_source: string, p: *Pipeline) -> bool {
+    log("create_pipeline...");
     root_signature_desc: D3D12_ROOT_SIGNATURE_DESC;
     signature: *ID3DBlob;
     error:     *ID3DBlob;
@@ -411,7 +439,7 @@ init_pipeline :: (r: *Renderer, shader_source: string) -> bool {
     }
     defer IUnknown_Release(signature);
 
-    if ID3D12Device_CreateRootSignature(r.device, 0, ID3D10Blob_GetBufferPointer(signature), ID3D10Blob_GetBufferSize(signature), *uid(ID3D12RootSignature_UUID), xx *r.root_signature) != S_OK {
+    if ID3D12Device_CreateRootSignature(r.device, 0, ID3D10Blob_GetBufferPointer(signature), ID3D10Blob_GetBufferSize(signature), *uid(ID3D12RootSignature_UUID), xx *p.root_signature) != S_OK {
         #if ASSERT_ON_FAIL assert(false, "device.CreateRootSignature failed.");
         return false;
     }
@@ -426,7 +454,7 @@ init_pipeline :: (r: *Renderer, shader_source: string) -> bool {
     }
 
     de: D3D12_GRAPHICS_PIPELINE_STATE_DESC;
-    de.pRootSignature     = r.root_signature;
+    de.pRootSignature     = p.root_signature;
     de.VS.pShaderBytecode = vs_bytecode.data;
     de.VS.BytecodeLength  = xx vs_bytecode.count;
     de.PS.pShaderBytecode = ps_bytecode.data;
@@ -469,12 +497,12 @@ init_pipeline :: (r: *Renderer, shader_source: string) -> bool {
     de.NumRenderTargets = 1;
     de.RTVFormats[0]    = RTV_FORMAT;
 
-    if ID3D12Device_CreateGraphicsPipelineState(r.device, *de, *uid(ID3D12PipelineState_UUID), xx *r.pipeline_state) != S_OK {
+    if ID3D12Device_CreateGraphicsPipelineState(r.device, *de, *uid(ID3D12PipelineState_UUID), xx *p.pso) != S_OK {
         #if ASSERT_ON_FAIL assert(false, "device.CreateGraphicsPipelineState failed.");
         return false;
     }
 
-    log("init_pipeline... done");
+    log("create_pipeline... done");
     return true;
 }
 
@@ -547,10 +575,9 @@ deinit_render_context :: (r: *Renderer) {
     if r.present_event { CloseHandle(r.present_event);      r.present_event = null; }
 }
 
-deinit_pipeline :: (r: *Renderer) {
-    log("deinit_pipeline");
-    if r.pipeline_state { IUnknown_Release(r.pipeline_state); r.pipeline_state = null; }
-    if r.root_signature { IUnknown_Release(r.root_signature); r.root_signature = null; }
+release_pipeline :: (p: *Pipeline) {
+    if p.pso            { IUnknown_Release(p.pso);            p.pso            = null; }
+    if p.root_signature { IUnknown_Release(p.root_signature); p.root_signature = null; }
 }
 
 deinit_command_encoder :: (r: *Renderer) {
