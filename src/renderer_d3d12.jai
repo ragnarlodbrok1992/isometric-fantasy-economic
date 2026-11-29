@@ -24,6 +24,27 @@ Pipeline :: struct {
     pso:            *ID3D12PipelineState;
 }
 
+// API-neutral description of one vertex attribute, for renderer_create_pipeline.
+Vertex_Format :: enum u8 {
+    FLOAT2;
+    FLOAT3;
+    FLOAT4;
+}
+
+Vertex_Attribute :: struct {
+    semantic: string;         // Must match the HLSL semantic, e.g. "POSITION".
+    format:   Vertex_Format;
+    offset:   u32;            // Byte offset inside the vertex struct.
+}
+
+// Handle to vertex data on the GPU. Created and owned by the caller, but only
+// the backend looks inside.
+Vertex_Buffer :: struct {
+    resource:     *ID3D12Resource;
+    view:         D3D12_VERTEX_BUFFER_VIEW;
+    vertex_count: u32;
+}
+
 Renderer :: struct {
     config: Renderer_Config;
     hwnd:   HWND;
@@ -168,9 +189,9 @@ renderer_end_frame :: (r: *Renderer) {
 // Part 3: resources and draw calls (used by rendering.jai, API-neutral signatures)
 // ---------------------------------------------------------------------------
 
-renderer_create_pipeline :: (r: *Renderer, shader_source: string) -> Pipeline, bool {
+renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute) -> Pipeline, bool {
     p: Pipeline;
-    if !create_pipeline(r, shader_source, *p) {
+    if !create_pipeline(r, shader_source, layout, *p) {
         release_pipeline(*p);
         return .{}, false;
     }
@@ -182,13 +203,30 @@ renderer_destroy_pipeline :: (r: *Renderer, p: *Pipeline) {
     release_pipeline(p);
 }
 
+// Copies vertex_count * stride bytes from data into a new GPU buffer.
+renderer_create_vertex_buffer :: (r: *Renderer, data: *void, vertex_count: u32, stride: u32) -> Vertex_Buffer, bool {
+    vb: Vertex_Buffer;
+    if !create_vertex_buffer(r, data, vertex_count, stride, *vb) {
+        release_vertex_buffer(*vb);
+        return .{}, false;
+    }
+    return vb, true;
+}
+
+renderer_destroy_vertex_buffer :: (r: *Renderer, vb: *Vertex_Buffer) {
+    queue_wait_idle(r);  // The GPU may still be using it.
+    release_vertex_buffer(vb);
+}
+
 // Only valid between renderer_begin_frame and renderer_end_frame.
-renderer_draw :: (r: *Renderer, p: Pipeline, vertex_count: u32) {
+renderer_draw :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer) {
     assert(r.cmd != null, "renderer_draw called outside begin/end frame.");
+    view := vb.view;
     ID3D12GraphicsCommandList_SetPipelineState        (r.cmd, p.pso);
     ID3D12GraphicsCommandList_SetGraphicsRootSignature(r.cmd, p.root_signature);
     ID3D12GraphicsCommandList_IASetPrimitiveTopology  (r.cmd, .TRIANGLELIST);
-    ID3D12GraphicsCommandList_DrawInstanced           (r.cmd, vertex_count, 1, 0, 0);
+    ID3D12GraphicsCommandList_IASetVertexBuffers      (r.cmd, 0, 1, *view);
+    ID3D12GraphicsCommandList_DrawInstanced           (r.cmd, vb.vertex_count, 1, 0, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -428,9 +466,10 @@ init_render_context :: (r: *Renderer) -> bool {
     return true;
 }
 
-create_pipeline :: (r: *Renderer, shader_source: string, p: *Pipeline) -> bool {
+create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, p: *Pipeline) -> bool {
     log("create_pipeline...");
     root_signature_desc: D3D12_ROOT_SIGNATURE_DESC;
+    root_signature_desc.Flags = .ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     signature: *ID3DBlob;
     error:     *ID3DBlob;
     if D3D12SerializeRootSignature(*root_signature_desc, .D3D_ROOT_SIGNATURE_VERSION_1, *signature, *error) != S_OK {
@@ -459,6 +498,21 @@ create_pipeline :: (r: *Renderer, shader_source: string, p: *Pipeline) -> bool {
     de.VS.BytecodeLength  = xx vs_bytecode.count;
     de.PS.pShaderBytecode = ps_bytecode.data;
     de.PS.BytecodeLength  = xx ps_bytecode.count;
+
+    input_elements := NewArray(layout.count, D3D12_INPUT_ELEMENT_DESC,, temp);
+    for layout {
+        e := *input_elements[it_index];
+        e.SemanticName      = temp_c_string(it.semantic);
+        e.AlignedByteOffset = it.offset;
+        e.InputSlotClass    = .PER_VERTEX_DATA;
+        if #complete it.format == {
+            case .FLOAT2; e.Format = .R32G32_FLOAT;
+            case .FLOAT3; e.Format = .R32G32B32_FLOAT;
+            case .FLOAT4; e.Format = .R32G32B32A32_FLOAT;
+        }
+    }
+    de.InputLayout.pInputElementDescs = input_elements.data;
+    de.InputLayout.NumElements        = xx input_elements.count;
 
     de.PrimitiveTopologyType = .TRIANGLE;
     de.IBStripCutValue       = .DISABLED;
@@ -578,6 +632,50 @@ deinit_render_context :: (r: *Renderer) {
 release_pipeline :: (p: *Pipeline) {
     if p.pso            { IUnknown_Release(p.pso);            p.pso            = null; }
     if p.root_signature { IUnknown_Release(p.root_signature); p.root_signature = null; }
+}
+
+create_vertex_buffer :: (r: *Renderer, data: *void, vertex_count: u32, stride: u32, vb: *Vertex_Buffer) -> bool {
+    size := vertex_count * stride;
+
+    // Upload heap: the CPU writes it, the GPU reads it directly. Fine for small
+    // vertex buffers; big static meshes would be copied to a DEFAULT heap instead.
+    heap_props: D3D12_HEAP_PROPERTIES;
+    heap_props.Type = .UPLOAD;
+
+    desc: D3D12_RESOURCE_DESC;
+    desc.Dimension        = .BUFFER;
+    desc.Width            = size;
+    desc.Height           = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels        = 1;
+    desc.Format           = .UNKNOWN;
+    desc.SampleDesc.Count = 1;
+    desc.Layout           = .ROW_MAJOR;
+
+    if ID3D12Device_CreateCommittedResource(r.device, *heap_props, .NONE, *desc, .GENERIC_READ, null, *uid(ID3D12Resource_UUID), xx *vb.resource) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateCommittedResource failed.");
+        return false;
+    }
+
+    mapped: *void;
+    read_range: D3D12_RANGE;  // Empty: the CPU never reads this buffer.
+    if ID3D12Resource_Map(vb.resource, 0, *read_range, *mapped) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "resource.Map failed.");
+        return false;
+    }
+    memcpy(mapped, data, size);
+    ID3D12Resource_Unmap(vb.resource, 0, null);
+
+    vb.view.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(vb.resource);
+    vb.view.SizeInBytes    = size;
+    vb.view.StrideInBytes  = stride;
+    vb.vertex_count        = vertex_count;
+    return true;
+}
+
+release_vertex_buffer :: (vb: *Vertex_Buffer) {
+    if vb.resource { IUnknown_Release(vb.resource); vb.resource = null; }
+    vb.* = .{};
 }
 
 deinit_command_encoder :: (r: *Renderer) {
