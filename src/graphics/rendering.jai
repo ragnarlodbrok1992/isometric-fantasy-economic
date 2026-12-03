@@ -1,6 +1,8 @@
 // API-neutral drawing of primitives. Only uses the renderer_* procedures and the
 // Pipeline handle type, never D3D12 calls directly.
 
+#import "Math";
+
 CLEAR_COLOR :: float.[0.1, 0.2, 0.4, 1.0];
 
 Vertex_NDC :: struct {
@@ -8,6 +10,12 @@ Vertex_NDC :: struct {
   color: [3] float;
 }
 
+Vertex_World :: struct {
+  position: [3] float;
+  color: [3] float;
+}
+
+#assert size_of(Vertex_World) == 24;
 #assert size_of(Vertex_NDC) == 20;
 
 VERTEX_NDC_LAYOUT :: Vertex_Attribute.[
@@ -15,13 +23,21 @@ VERTEX_NDC_LAYOUT :: Vertex_Attribute.[
   .{"COLOR",    .FLOAT3, 8},
 ];
 
+VERTEX_WORLD_LAYOUT :: Vertex_Attribute.[
+  .{"POSITION", .FLOAT3, 0},
+  .{"COLOR",    .FLOAT3, 12},
+];
+
 rendering_init :: (r: *Renderer) -> bool {
     ok: bool;
     ndc_pipeline, ok = renderer_create_pipeline(r, NDC_SHADER_HLSL, VERTEX_NDC_LAYOUT);
+    if !ok return false;
+    world_pipeline, ok = renderer_create_pipeline(r, WORLD_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16);
     return ok;
 }
 
 rendering_shutdown :: (r: *Renderer) {
+    renderer_destroy_pipeline(r, *world_pipeline);
     renderer_destroy_pipeline(r, *ndc_pipeline);
 }
 
@@ -34,6 +50,16 @@ draw_ndc_mesh :: (r: *Renderer, vb: Vertex_Buffer) {
   renderer_draw(r, ndc_pipeline, vb);
 }
 
+create_world_mesh :: (r: *Renderer, vertices: [] Vertex_World) -> Vertex_Buffer, bool {
+  vb, ok := renderer_create_vertex_buffer(r, vertices.data, xx vertices.count, size_of(Vertex_World));
+  return vb, ok;
+}
+
+draw_world_mesh :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4) {
+  renderer_draw(r, world_pipeline, vb, view_projection.floats);
+}
+
 #scope_file
 
 ndc_pipeline: Pipeline;
+world_pipeline: Pipeline;

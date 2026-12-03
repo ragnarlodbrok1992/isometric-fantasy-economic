@@ -22,6 +22,7 @@ Renderer_Config :: struct {
 Pipeline :: struct {
     root_signature: *ID3D12RootSignature;
     pso:            *ID3D12PipelineState;
+    root_constant_count: u32;
 }
 
 // API-neutral description of one vertex attribute, for renderer_create_pipeline.
@@ -189,9 +190,9 @@ renderer_end_frame :: (r: *Renderer) {
 // Part 3: resources and draw calls (used by rendering.jai, API-neutral signatures)
 // ---------------------------------------------------------------------------
 
-renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute) -> Pipeline, bool {
+renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32 = 0) -> Pipeline, bool {
     p: Pipeline;
-    if !create_pipeline(r, shader_source, layout, *p) {
+    if !create_pipeline(r, shader_source, layout, root_constant_count, *p) {
         release_pipeline(*p);
         return .{}, false;
     }
@@ -219,14 +220,21 @@ renderer_destroy_vertex_buffer :: (r: *Renderer, vb: *Vertex_Buffer) {
 }
 
 // Only valid between renderer_begin_frame and renderer_end_frame.
-renderer_draw :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer) {
+renderer_draw :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, root_constants: [] float = .[]) {
     assert(r.cmd != null, "renderer_draw called outside begin/end frame.");
+    assert(root_constants.count == p.root_constant_count, "renderer_draw: got % root constants, the pipeline needs %.", root_constants.count, p.root_constant_count);
+
     view := vb.view;
+
     ID3D12GraphicsCommandList_SetPipelineState        (r.cmd, p.pso);
     ID3D12GraphicsCommandList_SetGraphicsRootSignature(r.cmd, p.root_signature);
-    ID3D12GraphicsCommandList_IASetPrimitiveTopology  (r.cmd, .TRIANGLELIST);
-    ID3D12GraphicsCommandList_IASetVertexBuffers      (r.cmd, 0, 1, *view);
-    ID3D12GraphicsCommandList_DrawInstanced           (r.cmd, vb.vertex_count, 1, 0, 0);
+    if root_constants.count {
+      ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(r.cmd, 0, xx root_constants.count, root_constants.data, 0);
+    }
+
+    ID3D12GraphicsCommandList_IASetPrimitiveTopology(r.cmd, .TRIANGLELIST);
+    ID3D12GraphicsCommandList_IASetVertexBuffers    (r.cmd, 0, 1, *view);
+    ID3D12GraphicsCommandList_DrawInstanced         (r.cmd, vb.vertex_count, 1, 0, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -466,10 +474,28 @@ init_render_context :: (r: *Renderer) -> bool {
     return true;
 }
 
-create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, p: *Pipeline) -> bool {
+create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32, p: *Pipeline) -> bool {
     log("create_pipeline...");
+    // A root signature holds at most 64 32-bit values in total.
+    #if ASSERT_ON_FAIL assert(root_constant_count <= 64, "create_pipeline: too many root constants (%).", root_constant_count);
+
+    // Root parameter 0: constants the vertex shader reads from register b0
+    // (e.g. the camera's view-projection matrix). Left out when there are none.
+    root_parameter: D3D12_ROOT_PARAMETER;
+    root_parameter.ParameterType            = ._32BIT_CONSTANTS;
+    root_parameter.Constants.ShaderRegister = 0;
+    root_parameter.Constants.RegisterSpace  = 0;
+    root_parameter.Constants.Num32BitValues = root_constant_count;
+    root_parameter.ShaderVisibility         = .VERTEX;
+
     root_signature_desc: D3D12_ROOT_SIGNATURE_DESC;
     root_signature_desc.Flags = .ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    if root_constant_count > 0 {
+        root_signature_desc.NumParameters = 1;
+        root_signature_desc.pParameters   = *root_parameter;
+    }
+    p.root_constant_count = root_constant_count;
+
     signature: *ID3DBlob;
     error:     *ID3DBlob;
     if D3D12SerializeRootSignature(*root_signature_desc, .D3D_ROOT_SIGNATURE_VERSION_1, *signature, *error) != S_OK {

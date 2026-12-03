@@ -9,6 +9,8 @@ Input  :: #import "Input";
 #load "graphics/rendering.jai";
 #load "graphics/graphics_entities.jai";
 
+#load "game/camera.jai";
+
 WINDOW_TITLE :: "Isometric Fantasy Economic";
 
 WINDOW_HANDLE : HWND;
@@ -37,21 +39,42 @@ main :: () {
     defer rendering_shutdown(*renderer);
 
     // Game entities - initialization
-    hello_triangle: triangle;
+    /*
+    hello_triangle: Triangle;
     mesh_ok: bool;
     hello_triangle.mesh, mesh_ok = create_ndc_mesh(*renderer, hello_triangle.vertices);
     if !mesh_ok return;
     defer renderer_destroy_vertex_buffer(*renderer, *hello_triangle.mesh);
 
-    hello_quad: quad;
+    hello_quad: Quad;
     hello_quad.mesh, mesh_ok = create_ndc_mesh(*renderer, hello_quad.vertices);
     if !mesh_ok return;
     defer renderer_destroy_vertex_buffer(*renderer, *hello_quad.mesh);
+    */
+
+    ground_vertices := Vertex_World.[
+    .{.[-4,  4, 0], .[0.2, 0.6, 0.2]},
+    .{.[ 4,  4, 0], .[0.3, 0.7, 0.3]},
+    .{.[ 4, -4, 0], .[0.2, 0.5, 0.2]},
+
+    .{.[-4,  4, 0], .[0.2, 0.6, 0.2]},
+    .{.[ 4, -4, 0], .[0.2, 0.5, 0.2]},
+    .{.[-4, -4, 0], .[0.1, 0.4, 0.1]},
+    ];
+
+    ground_mesh, ground_ok := create_world_mesh(*renderer, ground_vertices);
+    if !ground_ok return;
+    defer renderer_destroy_vertex_buffer(*renderer, *ground_mesh);
 
     // Running the engine
+    last_time := seconds_since_init();
     quit_engine := false;
     while !quit_engine {
         Input.update_window_events();
+
+        now := seconds_since_init();
+        dt := cast(float) (now - last_time);
+        last_time = now;
 
         for Input.get_window_resizes() {
             if it.window == WINDOW_HANDLE {
@@ -67,10 +90,19 @@ main :: () {
         }
 
         // This rendering call could be some kind of fancy function?
+        camera_update(*main_camera, dt);
+
         if renderer_begin_frame(*renderer, CLEAR_COLOR) {
             defer renderer_end_frame(*renderer);
-            draw_ndc_mesh(*renderer, hello_triangle.mesh);
-            draw_ndc_mesh(*renderer, hello_quad.mesh);  // Drawn last, so it's on top.
+
+            aspect := cast(float) WINDOW_WIDTH / max(WINDOW_HEIGHT, 1);
+            view_projection := camera_view_projection(main_camera, aspect);
+
+            draw_world_mesh(*renderer, ground_mesh, view_projection);
+
+            // Leaving it for now
+            // draw_ndc_mesh(*renderer, hello_triangle.mesh);
+            // draw_ndc_mesh(*renderer, hello_quad.mesh);  // Drawn last, so it's on top.
         }
     }
 }
