@@ -22,7 +22,7 @@ Camera :: struct {
 
 main_camera: Camera;
 
-camera_update :: (c: *Camera, dt: float) {
+camera_update :: (c: *Camera, dt: float, cursor_x: float, cursor_y: float, screen_w: float, screen_h: float) {
   forward := Vector3.{cos(c.yaw), sin(c.yaw), 0};
   right := Vector3.{sin(c.yaw), -cos(c.yaw), 0};
 
@@ -38,8 +38,13 @@ camera_update :: (c: *Camera, dt: float) {
 
   if Input.mouse_delta_z != 0 {
     notches := cast(float) Input.mouse_delta_z / WHEEL_NOTCH;
-    c.zoom *= cast(float) pow(0.9, notches);
-    c.zoom = clamp(c.zoom, c.zoom_min, c.zoom_max);
+    old_zoom := c.zoom;
+    new_zoom := clamp(old_zoom * cast(float) pow(0.9, notches), c.zoom_min, c.zoom_max);
+
+    ground, ok := camera_screen_to_ground(c.*, cursor_x, cursor_y, screen_w, screen_h);
+    if ok c.target += (ground - c.target) * (1 - new_zoom / old_zoom);
+
+    c.zoom = new_zoom;
   }
 
   for Input.events_this_frame {
@@ -69,9 +74,32 @@ camera_view_projection :: (c: Camera, aspect: float) -> Matrix4 {
   return camera_projection(c, aspect) * camera_view(c);
 }
 
+camera_screen_to_ground :: (c: Camera, x: float, y: float, screen_w: float, screen_h: float) -> Vector3, bool {
+ if screen_w <= 0 || screen_h <= 0 return .{}, false;
+
+ ok, inverse_vp := inverse(camera_view_projection(c, screen_w / screen_h));
+ if !ok return .{}, false;
+
+ ndc_x := 2 * x / screen_w - 1;
+ ndc_y := 1 - 2 * y / screen_h;
+
+ ray_start := unproject(inverse_vp, ndc_x, ndc_y, 0);
+ ray_end := unproject(inverse_vp, ndc_x, ndc_y, 1);
+ ray := ray_end - ray_start;
+ if abs(ray.z) < 0.0001 return .{}, false;
+
+ t := -ray_start.z / ray.z;
+ return ray_start + ray * t, true;
+}
+
 #scope_file
 
-WHEEL_NOTCH :: 12.0; // Windows things
+WHEEL_NOTCH :: 120.0; // Windows things
+
+unproject :: (inverse_vp: Matrix4, ndc_x: float, ndc_y: float, depth: float) -> Vector3 {
+  v := inverse_vp * Vector4.{ndc_x, ndc_y, depth, 1};
+  return .{v.x / v.w, v.y / v.w, v.z / v.w};
+}
 
 key_down :: (key: Input.Key_Code) -> bool {
   return (Input.input_button_states[key] & .DOWN) != 0;

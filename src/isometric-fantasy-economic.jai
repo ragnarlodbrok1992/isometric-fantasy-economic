@@ -90,7 +90,12 @@ main :: () {
         }
 
         // This rendering call could be some kind of fancy function?
-        camera_update(*main_camera, dt);
+        mouse_x, mouse_y, mouse_ok := Window.get_mouse_pointer_position(WINDOW_HANDLE, false);
+        if !mouse_ok {
+          mouse_x = WINDOW_WIDTH / 2;
+          mouse_y = WINDOW_HEIGHT / 2;
+        }
+        camera_update(*main_camera, dt, xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
 
         if renderer_begin_frame(*renderer, CLEAR_COLOR) {
             defer renderer_end_frame(*renderer);
