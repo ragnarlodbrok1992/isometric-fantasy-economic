@@ -1,0 +1,88 @@
+// Current assets - static definitions
+textures := Texture.[
+  .{id = .MISSING, file = "textures/missing_texture.png"},
+  .{id = .GRASS, file = "textures/grass_noise.png"},
+];
+
+Texture_Id :: enum {
+  MISSING;
+  GRASS;
+}
+
+#assert textures.count == enum_highest_value(Texture_Id) + 1 "texture needs one entry per Texture_Id.";
+
+#run {
+  for textures assert(cast(int) it.id == it_index, "textures[%] has id %; entries must be in enum order.", it_index, it.id);
+}
+
+// Structures and definitions
+IMAGE_CHANNELS :: 4;
+
+Image :: struct {
+  width, height: int;
+  pixels: [] u8;
+}
+
+Texture :: struct {
+  id: Texture_Id;
+  file: string;
+  image: Image;
+}
+
+
+// Functions
+get_texture :: (id: Texture_Id) -> *Texture {
+  return *textures[id];
+}
+
+load_all_textures :: () -> bool {
+  missing := get_texture(.MISSING);
+  if !load_texture_from_png(missing, assets_path(missing.file)) return false;
+
+  for * textures {
+    if it.id == .MISSING continue;
+    if !load_texture_from_png(it, assets_path(it.file)) {
+      log_error("Texture % falls back to Missing.", it.id);
+      if !load_texture_from_png(it, assets_path(missing.file)) return false;
+    }
+  }
+
+  print("All textures loaded correctly!\n");
+  return true;
+}
+
+free_all_textures :: () {
+  for * textures free_texture_image(it);
+}
+
+load_texture_from_png :: (texture: *Texture, file: string) -> bool {
+  w, h, channels_in_file: s32;
+  data := stbi_load(temp_c_string(file), *w, *h, *channels_in_file, IMAGE_CHANNELS);
+  if !data {
+    log_error("load_texture_from_png: can't load \"%\": %", file, to_string(stbi_failure_reason()));
+    return false;
+  }
+
+  defer stbi_image_free(data);
+
+  size := cast(int) w * h * IMAGE_CHANNELS;
+  texture.image.width = w;
+  texture.image.height = h;
+  texture.image.pixels = NewArray(size, u8, initialize = false);
+  memcpy(texture.image.pixels.data, data, size);
+  return true;
+}
+
+assets_path :: (relative: string) -> string {
+  exe_dir := path_strip_filename(get_path_of_running_executable());
+  return tprint("%../assets/%", exe_dir, relative);
+}
+
+free_texture_image :: (texture: *Texture) {
+  array_free(texture.image.pixels);
+  texture.image = .{};
+}
+
+#import "stb_image";
+#import "System";
+#import "String";

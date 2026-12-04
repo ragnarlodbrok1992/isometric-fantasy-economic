@@ -12,6 +12,7 @@ FRAME_COUNT                : u32 : 2;
 MAX_SWAPCHAIN_BUFFER_COUNT :: 3;
 BACKBUFFER_FORMAT          :: DXGI_FORMAT.R8G8B8A8_UNORM;
 RTV_FORMAT                 :: DXGI_FORMAT.R8G8B8A8_UNORM_SRGB;
+MAX_SRV_DESCRIPTORS        : u32 : 64;
 
 Renderer_Config :: struct {
     vsync: bool = false;
@@ -44,6 +45,14 @@ Vertex_Buffer :: struct {
     resource:     *ID3D12Resource;
     view:         D3D12_VERTEX_BUFFER_VIEW;
     vertex_count: u32;
+}
+
+Gpu_Texture :: struct {
+  resource: *ID3D12Resource;
+  srv_index: u32;
+  gpu_handle: D3D12_GPU_DESCRIPTOR_HANDLE;
+  width: u32;
+  height: u32;
 }
 
 Renderer :: struct {
@@ -80,6 +89,11 @@ Renderer :: struct {
     submit_counter:     u64;
     active_frame_index: u32;
 
+    // Shader resources (textures): one shader-visible heap, slots handed out in order
+    srv_heap: *ID3D12DescriptorHeap;
+    srv_heap_inc_size: u32;
+    srv_count: u32;
+
     // Valid between renderer_begin_frame and renderer_end_frame
     cmd: *ID3D12GraphicsCommandList;
 }
@@ -97,7 +111,8 @@ renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, config := R
     ok := init_backend(r)
        && init_device(r)
        && init_render_context(r)
-       && init_command_encoder(r);
+       && init_command_encoder(r)
+       && init_srv_heap(r);
 
     if !ok renderer_shutdown(r);
     return ok;
@@ -106,6 +121,7 @@ renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, config := R
 // Safe to call after a partial init: every release checks for null.
 renderer_shutdown :: (r: *Renderer) {
     queue_wait_idle(r);
+    deinit_srv_heap(r);
     deinit_command_encoder(r);
     deinit_render_context(r);
     deinit_device(r);
@@ -653,6 +669,47 @@ deinit_render_context :: (r: *Renderer) {
     if r.swapchain     { IUnknown_Release(r.swapchain);     r.swapchain     = null; }
     if r.present_fence { IUnknown_Release(r.present_fence); r.present_fence = null; }
     if r.present_event { CloseHandle(r.present_event);      r.present_event = null; }
+}
+
+init_srv_heap :: (r: *Renderer) -> bool {
+  log("init_srv_heap...");
+  desc: D3D12_DESCRIPTOR_HEAP_DESC;
+  desc.NumDescriptors = MAX_SRV_DESCRIPTORS;
+  desc.Type = .CBV_SRV_UAV;
+  desc.Flags = .SHADER_VISIBLE;
+
+  if ID3D12Device_CreateDescriptorHeap(r.device, *desc, *uid(ID3D12DescriptorHeap_UUID), xx *r.srv_heap) != S_OK {
+    #if ASSERT_ON_FAIL assert(false, "device.CreateDescriptorHeap (SRV) failed.");
+    return false;
+  }
+
+  r.srv_heap_inc_size = ID3D12Device_GetDescriptorHandleIncrementSize(r.device, .CBV_SRV_UAV);
+  r.srv_count = 0;
+  log("init_srv_heap... done");
+  return true;
+}
+
+deinit_srv_heap :: (r: *Renderer) {
+  log("deinit_srv_heap");
+  if r.srv_heap { IUnknown_Release(r.srv_heap); r.srv_heap = null; }
+  r.srv_count = 0;
+}
+
+allocate_srv_slot :: (r: *Renderer) -> index: u32, cpu: D3D12_CPU_DESCRIPTOR_HANDLE, gpu: D3D12_GPU_DESCRIPTOR_HANDLE, ok: bool {
+  if r.srv_count >= MAX_SRV_DESCRIPTORS {
+    log_error("allocate_srv_slot: srv_heap is full (% slots).", MAX_SRV_DESCRIPTORS);
+    return 0, .{}, .{}, false;
+  }
+
+  slot := r.srv_count;
+  r.srv_count += 1;
+
+  offset := slot * r.srv_heap_inc_size;
+  cpu_handle := ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(r.srv_heap);
+  gpu_handle := ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(r.srv_heap);
+  cpu_handle.ptr += offset;
+  gpu_handle.ptr += offset;
+  return slot, cpu_handle, gpu_handle, true;
 }
 
 release_pipeline :: (p: *Pipeline) {

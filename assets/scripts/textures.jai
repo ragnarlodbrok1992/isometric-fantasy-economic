@@ -18,10 +18,8 @@ print_help :: () {
     return;
   }
 
-  id := 0;
   for args {
-    id += 1;
-    print("arg[%]: %\n", id, it);
+    print("arg[%]: %\n", it_index, it);
 
     if it == "generate" {
       // Test generation

@@ -10,6 +10,8 @@ Input  :: #import "Input";
 #load "graphics/graphics_entities.jai";
 
 #load "game/camera.jai";
+#load "game/assets.jai";
+#load "game/tiles.jai";
 
 WINDOW_TITLE :: "Isometric Fantasy Economic";
 
@@ -38,6 +40,15 @@ main :: () {
     if !rendering_init(*renderer) return;
     defer rendering_shutdown(*renderer);
 
+    if !load_all_textures() return;
+    defer free_all_textures();
+
+    create_test_tiles();
+    defer free_tiles();
+
+    if !create_tile_meshes(*renderer) return;
+    defer destroy_tile_meshes(*renderer);
+
     // Game entities - initialization
     /*
     hello_triangle: Triangle;
@@ -51,20 +62,6 @@ main :: () {
     if !mesh_ok return;
     defer renderer_destroy_vertex_buffer(*renderer, *hello_quad.mesh);
     */
-
-    ground_vertices := Vertex_World.[
-    .{.[-4,  4, 0], .[0.2, 0.6, 0.2]},
-    .{.[ 4,  4, 0], .[0.3, 0.7, 0.3]},
-    .{.[ 4, -4, 0], .[0.2, 0.5, 0.2]},
-
-    .{.[-4,  4, 0], .[0.2, 0.6, 0.2]},
-    .{.[ 4, -4, 0], .[0.2, 0.5, 0.2]},
-    .{.[-4, -4, 0], .[0.1, 0.4, 0.1]},
-    ];
-
-    ground_mesh, ground_ok := create_world_mesh(*renderer, ground_vertices);
-    if !ground_ok return;
-    defer renderer_destroy_vertex_buffer(*renderer, *ground_mesh);
 
     // Running the engine
     last_time := seconds_since_init();
@@ -103,7 +100,7 @@ main :: () {
             aspect := cast(float) WINDOW_WIDTH / max(WINDOW_HEIGHT, 1);
             view_projection := camera_view_projection(main_camera, aspect);
 
-            draw_world_mesh(*renderer, ground_mesh, view_projection);
+            draw_tiles(*renderer, view_projection);
 
             // Leaving it for now
             // draw_ndc_mesh(*renderer, hello_triangle.mesh);

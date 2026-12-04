@@ -65,3 +65,6 @@ float4 PSMain(PSInput input) : SV_TARGET
     return input.color;
 }
 DONE;
+
+WORLD_TEXTURE_SHADER_HLSL :: #string DONE
+DONE;
