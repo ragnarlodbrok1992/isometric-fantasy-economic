@@ -43,6 +43,9 @@ main :: () {
     if !load_all_textures() return;
     defer free_all_textures();
 
+    if !upload_all_textures(*renderer) return;
+    defer destroy_all_gpu_textures(*renderer);
+
     create_test_tiles();
     defer free_tiles();
 

@@ -27,6 +27,7 @@ Texture :: struct {
   id: Texture_Id;
   file: string;
   image: Image;
+  gpu: Gpu_Texture;
 }
 
 
@@ -53,6 +54,24 @@ load_all_textures :: () -> bool {
 
 free_all_textures :: () {
   for * textures free_texture_image(it);
+}
+
+upload_all_textures :: (r: *Renderer) -> bool {
+  for * textures {
+    ok: bool;
+    it.gpu, ok = renderer_create_texture(r, it.image.pixels.data, cast(u32) it.image.width, cast(u32) it.image.height);
+    if !ok {
+      log_error("upload_all_textures: can't upload texture %.", it.id);
+      destroy_all_gpu_textures(r);
+      return false;
+    }
+    log("Texture % uploaded: %x%, srv slot %.", it.id, it.gpu.width, it.gpu.height, it.gpu.srv_index);
+  }
+  return true;
+}
+
+destroy_all_gpu_textures :: (r: *Renderer) {
+  for * textures renderer_destroy_texture(r, *it.gpu);
 }
 
 load_texture_from_png :: (texture: *Texture, file: string) -> bool {

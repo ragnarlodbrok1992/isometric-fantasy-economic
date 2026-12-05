@@ -24,6 +24,8 @@ Pipeline :: struct {
     root_signature: *ID3D12RootSignature;
     pso:            *ID3D12PipelineState;
     root_constant_count: u32;
+    uses_texture: bool;
+    texture_root_index: u32;
 }
 
 // API-neutral description of one vertex attribute, for renderer_create_pipeline.
@@ -88,6 +90,11 @@ Renderer :: struct {
     submit_event:       HANDLE;
     submit_counter:     u64;
     active_frame_index: u32;
+
+    // Outside of a frame uploading
+    upload_allocator: *ID3D12CommandAllocator;
+    upload_list: *ID3D12GraphicsCommandList;
+    upload_open: bool;
 
     // Shader resources (textures): one shader-visible heap, slots handed out in order
     srv_heap: *ID3D12DescriptorHeap;
@@ -206,9 +213,9 @@ renderer_end_frame :: (r: *Renderer) {
 // Part 3: resources and draw calls (used by rendering.jai, API-neutral signatures)
 // ---------------------------------------------------------------------------
 
-renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32 = 0) -> Pipeline, bool {
+renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32 = 0, uses_texture := false) -> Pipeline, bool {
     p: Pipeline;
-    if !create_pipeline(r, shader_source, layout, root_constant_count, *p) {
+    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, *p) {
         release_pipeline(*p);
         return .{}, false;
     }
@@ -233,6 +240,21 @@ renderer_create_vertex_buffer :: (r: *Renderer, data: *void, vertex_count: u32, 
 renderer_destroy_vertex_buffer :: (r: *Renderer, vb: *Vertex_Buffer) {
     queue_wait_idle(r);  // The GPU may still be using it.
     release_vertex_buffer(vb);
+}
+
+// Requires tightly packed RGBA8 and cannot be called during a frame
+renderer_create_texture :: (r: *Renderer, pixels: *u8, width: u32, height: u32) -> Gpu_Texture, bool {
+  t: Gpu_Texture;
+  if !create_texture(r, pixels, width, height, *t) {
+    release_texture(*t);
+    return .{}, false;
+  }
+  return t, true;
+}
+
+renderer_destroy_texture :: (r: *Renderer, t: *Gpu_Texture) {
+  queue_wait_idle(r);
+  release_texture(t);
 }
 
 // Only valid between renderer_begin_frame and renderer_end_frame.
@@ -490,27 +512,69 @@ init_render_context :: (r: *Renderer) -> bool {
     return true;
 }
 
-create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32, p: *Pipeline) -> bool {
+create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32, uses_texture: bool, p: *Pipeline) -> bool {
     log("create_pipeline...");
     // A root signature holds at most 64 32-bit values in total.
     #if ASSERT_ON_FAIL assert(root_constant_count <= 64, "create_pipeline: too many root constants (%).", root_constant_count);
 
-    // Root parameter 0: constants the vertex shader reads from register b0
-    // (e.g. the camera's view-projection matrix). Left out when there are none.
-    root_parameter: D3D12_ROOT_PARAMETER;
-    root_parameter.ParameterType            = ._32BIT_CONSTANTS;
-    root_parameter.Constants.ShaderRegister = 0;
-    root_parameter.Constants.RegisterSpace  = 0;
-    root_parameter.Constants.Num32BitValues = root_constant_count;
-    root_parameter.ShaderVisibility         = .VERTEX;
+    root_parameters: [2] D3D12_ROOT_PARAMETER;
+    num_parameters: u32 = 0;
+
+    if root_constant_count > 0 {
+      param := *root_parameters[num_parameters];
+      param.ParameterType = ._32BIT_CONSTANTS;
+      param.Constants.ShaderRegister = 0;
+      param.Constants.RegisterSpace = 0;
+      param.Constants.Num32BitValues = root_constant_count;
+      param.ShaderVisibility = .VERTEX;
+      num_parameters += 1;
+    }
+
+    texture_range: D3D12_DESCRIPTOR_RANGE;
+    texture_range.RangeType = .SRV;
+    texture_range.NumDescriptors = 1;
+    texture_range.BaseShaderRegister = 0;
+    texture_range.RegisterSpace = 0;
+    texture_range.OffsetInDescriptorsFromTableStart = 0;
+
+    if uses_texture {
+      p.texture_root_index = num_parameters;
+      param := *root_parameters[num_parameters];
+      param.ParameterType = .DESCRIPTOR_TABLE;
+      param.DescriptorTable.NumDescriptorRanges = 1;
+      param.DescriptorTable.pDescriptorRanges = *texture_range;
+      param.ShaderVisibility = .PIXEL;
+      num_parameters += 1;
+    }
+
+    sampler: D3D12_STATIC_SAMPLER_DESC;
+    sampler.Filter = TEXTURE_FILTER;
+    sampler.AddressU = .WRAP;
+    sampler.AddressV = .WRAP;
+    sampler.AddressW = .WRAP;
+    sampler.MipLODBias = 0;
+    sampler.MaxAnisotropy = 1;
+    sampler.ComparisonFunc = .NEVER;
+    sampler.BorderColor = .OPAQUE_BLACK;
+    sampler.MinLOD = 0;
+    sampler.MaxLOD = cast(float32) D3D12_FLOAT32_MAX;
+    sampler.ShaderRegister = 0;
+    sampler.RegisterSpace = 0;
+    sampler.ShaderVisibility = .PIXEL;
 
     root_signature_desc: D3D12_ROOT_SIGNATURE_DESC;
     root_signature_desc.Flags = .ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
-    if root_constant_count > 0 {
-        root_signature_desc.NumParameters = 1;
-        root_signature_desc.pParameters   = *root_parameter;
+    if num_parameters > 0 {
+      root_signature_desc.NumParameters = num_parameters;
+      root_signature_desc.pParameters = root_parameters.data;
     }
+    if uses_texture {
+      root_signature_desc.NumStaticSamplers = 1;
+      root_signature_desc.pStaticSamplers = *sampler;
+    }
+
     p.root_constant_count = root_constant_count;
+    p.uses_texture = uses_texture;
 
     signature: *ID3DBlob;
     error:     *ID3DBlob;
@@ -627,6 +691,17 @@ init_command_encoder :: (r: *Renderer) -> bool {
         #if ASSERT_ON_FAIL assert(false, "CreateEventW failed.");
         return false;
     }
+
+    if ID3D12Device_CreateCommandAllocator(r.device, .DIRECT, *uid(ID3D12CommandAllocator_UUID), xx *r.upload_allocator) != S_OK {
+      #if ASSERT_ON_FAIL assert(false, "device.CreateCommandAllocator (upload) failed.");
+      return false;
+    }
+
+    if ID3D12Device_CreateCommandList(r.device, 0, .DIRECT, r.upload_allocator, null, *uid(ID3D12GraphicsCommandList_UUID), xx *r.upload_list) != S_OK {
+      #if ASSERT_ON_FAIL assert(false, "device.CreateCommandList (upload) failed.");
+      return false;
+    }
+    ID3D12GraphicsCommandList_Close(r.upload_list);
 
     log("init_command_encoder... done");
     return true;
@@ -761,14 +836,160 @@ release_vertex_buffer :: (vb: *Vertex_Buffer) {
     vb.* = .{};
 }
 
+TEXTURE_FORMAT :: DXGI_FORMAT.R8G8B8A8_UNORM_SRGB;
+TEXTURE_BYTES_PER_PIXEL :: 4;
+TEXTURE_FILTER :: D3D12_FILTER.MIN_MAG_MIP_POINT;
+
+create_texture :: (r: *Renderer, pixels: *u8, width: u32, height: u32, t: *Gpu_Texture) -> bool {
+  #if ASSERT_ON_FAIL assert(pixels != null && width > 0 && height > 0, "create_texture: no pixels or zero size (%x%).", width, height);
+
+  srv_cpu_handle: D3D12_CPU_DESCRIPTOR_HANDLE;
+  slot_ok: bool;
+  t.srv_index, srv_cpu_handle, t.gpu_handle, slot_ok = allocate_srv_slot(r);
+  if !slot_ok return false;
+
+  texture_heap: D3D12_HEAP_PROPERTIES;
+  texture_heap.Type = .DEFAULT;
+
+  desc: D3D12_RESOURCE_DESC;
+  desc.Dimension = .TEXTURE2D;
+  desc.Width = width;
+  desc.Height = height;
+  desc.DepthOrArraySize = 1;
+  desc.MipLevels = 1;
+  desc.Format = TEXTURE_FORMAT;
+  desc.SampleDesc.Count = 1;
+  desc.Layout = .UNKNOWN;
+
+  if ID3D12Device_CreateCommittedResource(r.device, *texture_heap, .NONE, *desc, .COPY_DEST, null, *uid(ID3D12Resource_UUID), xx *t.resource) != S_OK {
+    #if ASSERT_ON_FAIL assert(false, "device.CreateCommittedResource (texture) failed.");
+    return false;
+  }
+
+  t.width = width;
+  t.height = height;
+
+  footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT;
+  num_rows: u32;
+  row_size: u64;
+  total_size: u64;
+  ID3D12Device_GetCopyableFootprints(r.device, *desc, 0, 1, 0, *footprint, *num_rows, *row_size, *total_size);
+
+  upload_heap: D3D12_HEAP_PROPERTIES;
+  upload_heap.Type = .UPLOAD;
+
+  upload_desc: D3D12_RESOURCE_DESC;
+  upload_desc.Dimension = .BUFFER;
+  upload_desc.Width = total_size;
+  upload_desc.Height = 1;
+  upload_desc.DepthOrArraySize = 1;
+  upload_desc.MipLevels = 1;
+  upload_desc.Format = .UNKNOWN;
+  upload_desc.SampleDesc.Count = 1;
+  upload_desc.Layout = .ROW_MAJOR;
+
+  upload: *ID3D12Resource;
+  if ID3D12Device_CreateCommittedResource(r.device, *upload_heap, .NONE, *upload_desc, .GENERIC_READ, null, *uid(ID3D12Resource_UUID), xx *upload) != S_OK {
+    #if ASSERT_ON_FAIL assert(false, "device.CreateCommittedResource (texture upload) failed.");
+    return false;
+  }
+  defer IUnknown_Release(upload);
+
+  mapped: *u8;
+  read_range: D3D12_RANGE;
+  if ID3D12Resource_Map(upload, 0, *read_range, xx *mapped) != S_OK {
+    #if ASSERT_ON_FAIL assert(false, "resource.Map (texture upload) failed.");
+    return false;
+  }
+
+  src_pitch := width * TEXTURE_BYTES_PER_PIXEL;
+  dst_pitch := footprint.Footprint.RowPitch;
+  for row: 0..num_rows-1 {
+    memcpy(mapped + footprint.Offset + row * dst_pitch, pixels + row * src_pitch, src_pitch);
+  }
+  ID3D12Resource_Unmap(upload, 0, null);
+
+  cmd := begin_upload(r);
+
+  dst: D3D12_TEXTURE_COPY_LOCATION;
+  dst.pResource = t.resource;
+  dst.Type = .SUBRESOURCE_INDEX;
+  dst.SubresourceIndex = 0;
+
+  src: D3D12_TEXTURE_COPY_LOCATION;
+  src.pResource = upload;
+  src.Type = .PLACED_FOOTPRINT;
+  src.PlacedFootprint = footprint;
+
+  ID3D12GraphicsCommandList_CopyTextureRegion(cmd, *dst, 0, 0, 0, *src, null);
+
+  barrier: D3D12_RESOURCE_BARRIER;
+  barrier.Type = .TRANSITION;
+  barrier.Flags = .NONE;
+  barrier.Transition.pResource = t.resource;
+  barrier.Transition.StateBefore = .COPY_DEST;
+  barrier.Transition.StateAfter = .PIXEL_SHADER_RESOURCE;
+  barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  ID3D12GraphicsCommandList_ResourceBarrier(cmd, 1, *barrier);
+
+  if !end_upload(r) return false;
+
+  srv: D3D12_SHADER_RESOURCE_VIEW_DESC;
+  srv.Format = TEXTURE_FORMAT;
+  srv.ViewDimension = .TEXTURE2D;
+  srv.Shader4ComponentMapping = xx D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING();
+  srv.Texture2D.MipLevels = 1;
+  ID3D12Device_CreateShaderResourceView(r.device, t.resource, *srv, srv_cpu_handle);
+
+  return true;
+}
+
+release_texture :: (t: *Gpu_Texture) {
+  if t.resource { IUnknown_Release(t.resource); t.resource = null; }
+  t.* = .{};
+}
+
 deinit_command_encoder :: (r: *Renderer) {
     log("deinit_command_encoder");
     for * r.command_lists {
         if it.* { IUnknown_Release(it.*); it.* = null; }
     }
+
+    if r.upload_list       { IUnknown_Release(r.upload_list);       r.upload_list       = null; }
+    if r.upload_allocator  { IUnknown_Release(r.upload_allocator);  r.upload_allocator  = null; }
     if r.command_allocator { IUnknown_Release(r.command_allocator); r.command_allocator = null; }
+
+    r.upload_open = false;
+
     if r.submit_fence      { IUnknown_Release(r.submit_fence);      r.submit_fence      = null; }
     if r.submit_event      { CloseHandle(r.submit_event);           r.submit_event      = null; }
+}
+
+begin_upload :: (r: *Renderer) -> *ID3D12GraphicsCommandList {
+  assert(r.cmd == null, "begin_upload: called inside a frame.");
+  assert(!r.upload_open, "begin_upload: called twice without end_upload.");
+
+  hr := ID3D12CommandAllocator_Reset(r.upload_allocator);
+  #if DEBUG assert(hr == S_OK);
+  hr = ID3D12GraphicsCommandList_Reset(r.upload_list, r.upload_allocator, null);
+  #if DEBUG assert(hr == S_OK);
+
+  r.upload_open = true;
+  return r.upload_list;
+}
+
+end_upload :: (r: *Renderer) -> bool {
+  assert(r.upload_open, "end_upload: called without begin_upload.");
+  r.upload_open = false;
+
+  if ID3D12GraphicsCommandList_Close(r.upload_list) != S_OK {
+    log_error("end_upload: commandList.Close failed (a recorded command was invalid).");
+    return false;
+  }
+
+  ID3D12CommandQueue_ExecuteCommandLists(r.queue, 1, xx *r.upload_list);
+  queue_wait_idle(r);
+  return true;
 }
 
 compile_shader :: (source: string, entry_point: string, shader_model: string) -> string, bool {
