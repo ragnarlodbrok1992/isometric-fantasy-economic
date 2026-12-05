@@ -174,6 +174,9 @@ renderer_begin_frame :: (r: *Renderer, clear_color: [4] float) -> bool {
     hr = ID3D12GraphicsCommandList_Reset(r.cmd, r.command_allocator, null);
     #if DEBUG assert(S_OK == hr);
 
+    heap := r.srv_heap;
+    ID3D12GraphicsCommandList_SetDescriptorHeaps(r.cmd, 1, *heap);
+
     viewport: D3D12_VIEWPORT;
     viewport.Width    = xx r.width;
     viewport.Height   = xx r.height;
@@ -258,9 +261,12 @@ renderer_destroy_texture :: (r: *Renderer, t: *Gpu_Texture) {
 }
 
 // Only valid between renderer_begin_frame and renderer_end_frame.
-renderer_draw :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, root_constants: [] float = .[]) {
+// texture: needed exactly when the pipeline was created with uses_texture.
+renderer_draw :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, root_constants: [] float = .[], texture: *Gpu_Texture = null) {
     assert(r.cmd != null, "renderer_draw called outside begin/end frame.");
     assert(root_constants.count == p.root_constant_count, "renderer_draw: got % root constants, the pipeline needs %.", root_constants.count, p.root_constant_count);
+    assert((texture != null) == p.uses_texture, "renderer_draw: texture given %, the pipeline uses a texture: %.", texture != null, p.uses_texture);
+    assert(texture == null || texture.resource != null, "renderer_draw: the texture was never created, or was destroyed.");
 
     view := vb.view;
 
@@ -268,6 +274,10 @@ renderer_draw :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, root_constants: 
     ID3D12GraphicsCommandList_SetGraphicsRootSignature(r.cmd, p.root_signature);
     if root_constants.count {
       ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(r.cmd, 0, xx root_constants.count, root_constants.data, 0);
+    }
+
+    if texture {
+      ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(r.cmd, p.texture_root_index, texture.gpu_handle);
     }
 
     ID3D12GraphicsCommandList_IASetPrimitiveTopology(r.cmd, .TRIANGLELIST);

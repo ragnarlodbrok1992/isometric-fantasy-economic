@@ -67,4 +67,43 @@ float4 PSMain(PSInput input) : SV_TARGET
 DONE;
 
 WORLD_TEXTURE_SHADER_HLSL :: #string DONE
+
+#define TEXTURE_WORLD_SIZE 1.0
+
+cbuffer Camera : register(b0)
+{
+  row_major float4x4 view_projection;
+};
+
+Texture2D tile_texture : register(t0);
+SamplerState tile_sampler : register(s0);
+
+struct VSInput
+{
+  float3 position : POSITION;
+  float3 color : COLOR;
+};
+
+struct PSInput
+{
+  float4 position : SV_POSITION;
+  float2 uv : TEXCOORD0;
+};
+
+PSInput VSMain(VSInput input)
+{
+  PSInput result;
+  result.position = mul(view_projection, float4(input.position, 1.0));
+
+  // Flipping Y so the image isn't mirrored
+  result.uv = float2(input.position.x, -input.position.y) / TEXTURE_WORLD_SIZE;
+
+  return result;
+}
+
+float4 PSMain(PSInput input) : SV_TARGET
+{
+  return tile_texture.Sample(tile_sampler, input.uv);
+}
+
 DONE;
