@@ -17,7 +17,7 @@ Vec2i :: struct {
 }
 
 draw_tiles :: (r: *Renderer, view_projection: Matrix4) {
-  for tiles draw_world_mesh(r, it.mesh, view_projection);
+  for tiles draw_world_textured_mesh(r, it.mesh, view_projection, *get_texture(it.texture).gpu);
 }
 
 add_tile :: (grid_pos: Vec2i, texture: Texture_Id) -> *Tile {
@@ -52,7 +52,7 @@ free_tiles :: () {
 create_tile_meshes :: (r: *Renderer) -> bool {
   for * tiles {
     if !create_tile_mesh(r, it) {
-      log_error("create_tile_mesh: mesh for tile % at % failed.", it.id, it.grid_pos);
+      log_error("create_tile_meshes: mesh for tile % at % failed.", it.id, it.grid_pos);
       destroy_tile_meshes(r);
       return false;
     }
@@ -63,7 +63,7 @@ create_tile_meshes :: (r: *Renderer) -> bool {
 create_tile_mesh :: (r: *Renderer, tile: *Tile) -> bool {
   lo := tile_world_min(tile.grid_pos);
   hi := tile_world_max(tile.grid_pos);
-  color := tile_debug_color(tile.texture);
+  color := float.[1.0, 1.0, 1.0];
 
   top_left     := Vertex_World.{.[lo.x, hi.y, 0], color};
   top_right    := Vertex_World.{.[hi.x, hi.y, 0], color};
@@ -86,15 +86,6 @@ destroy_tile_meshes :: (r: *Renderer) {
 
 destroy_tile_mesh :: (r: *Renderer, tile: *Tile) {
   renderer_destroy_vertex_buffer(r, *tile.mesh);
-}
-
-tile_debug_color :: (id: Texture_Id) -> [3] float {
-  if id == {
-    case .GRASS;   return .[0.2, 0.6, 0.2];
-    case .MISSING; return .[1.0, 0.0, 1.0];
-  }
-
-  return .[1.0, 0.0, 1.0];
 }
 
 tile_world_min :: (grid_pos: Vec2i) -> Vector3 {

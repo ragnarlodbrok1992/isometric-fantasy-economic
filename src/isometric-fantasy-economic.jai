@@ -28,7 +28,12 @@ BREAK_ON_ERROR :: false;
 // Entry function
 main :: () {
     print("Hello from Isometric Fantasy Economic!\n");
-    defer print("All went well, goodbye...\n");
+    init_ok := false;
+
+    defer {
+      if init_ok print("All wne well, goodbye...\n");
+      else print("Startup failed, goodbye...\n");
+    }
 
     // Game engine - initialization
     WINDOW_HANDLE = Window.create_window(WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_TITLE);
@@ -67,6 +72,7 @@ main :: () {
     */
 
     // Running the engine
+    init_ok = true;
     last_time := seconds_since_init();
     quit_engine := false;
     while !quit_engine {

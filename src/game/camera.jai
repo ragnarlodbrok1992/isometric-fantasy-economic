@@ -15,7 +15,7 @@ Camera :: struct {
   near: float = 1.0;
   far: float = 200.0;
 
-  zoom_min: float = 2.0;
+  zoom_min: float = 0.5;
   zoom_max: float = 50.0;
   pan_speed: float = 1.0;
 }

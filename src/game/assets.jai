@@ -40,15 +40,19 @@ load_all_textures :: () -> bool {
   missing := get_texture(.MISSING);
   if !load_texture_from_png(missing, assets_path(missing.file)) return false;
 
+  fallbacks := 0;
   for * textures {
     if it.id == .MISSING continue;
     if !load_texture_from_png(it, assets_path(it.file)) {
       log_error("Texture % falls back to Missing.", it.id);
+      fallbacks += 1;
       if !load_texture_from_png(it, assets_path(missing.file)) return false;
     }
   }
 
-  print("All textures loaded correctly!\n");
+  if fallbacks print("Textures loaded, % fell back to Missing.\n", fallbacks);
+  else print("All textures loaded correctly!\n");
+
   return true;
 }
 

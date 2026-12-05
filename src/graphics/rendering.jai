@@ -33,12 +33,15 @@ rendering_init :: (r: *Renderer) -> bool {
     ndc_pipeline, ok = renderer_create_pipeline(r, NDC_SHADER_HLSL, VERTEX_NDC_LAYOUT);
     if !ok return false;
     world_pipeline, ok = renderer_create_pipeline(r, WORLD_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16);
+    if !ok return false;
+    world_texture_pipeline, ok = renderer_create_pipeline(r, WORLD_TEXTURE_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, uses_texture = true);
     return ok;
 }
 
 rendering_shutdown :: (r: *Renderer) {
-    renderer_destroy_pipeline(r, *world_pipeline);
-    renderer_destroy_pipeline(r, *ndc_pipeline);
+  renderer_destroy_pipeline(r, *world_texture_pipeline);
+  renderer_destroy_pipeline(r, *world_pipeline);
+  renderer_destroy_pipeline(r, *ndc_pipeline);
 }
 
 create_ndc_mesh :: (r: *Renderer, vertices: [] Vertex_NDC) -> Vertex_Buffer, bool {
@@ -59,7 +62,12 @@ draw_world_mesh :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4) {
   renderer_draw(r, world_pipeline, vb, view_projection.floats);
 }
 
+draw_world_textured_mesh :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4, texture: *Gpu_Texture) {
+  renderer_draw(r, world_texture_pipeline, vb, view_projection.floats, texture);
+}
+
 #scope_file
 
 ndc_pipeline: Pipeline;
 world_pipeline: Pipeline;
+world_texture_pipeline: Pipeline;
