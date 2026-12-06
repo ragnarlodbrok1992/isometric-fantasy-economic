@@ -84,7 +84,7 @@ Renderer :: struct {
     present_counter:     u64;
 
     // Command encoding
-    command_allocator:  *ID3D12CommandAllocator;
+    command_allocators: [FRAME_COUNT] *ID3D12CommandAllocator;
     command_lists:      [FRAME_COUNT] *ID3D12GraphicsCommandList;
     submit_fence:       *ID3D12Fence;
     submit_event:       HANDLE;
@@ -169,9 +169,10 @@ renderer_begin_frame :: (r: *Renderer, clear_color: [4] float) -> bool {
 
     r.cmd = r.command_lists[r.active_frame_index];
 
-    hr := ID3D12CommandAllocator_Reset(r.command_allocator);
+    allocator := r.command_allocators[r.active_frame_index];
+    hr := ID3D12CommandAllocator_Reset(allocator);
     #if DEBUG assert(S_OK == hr);
-    hr = ID3D12GraphicsCommandList_Reset(r.cmd, r.command_allocator, null);
+    hr = ID3D12GraphicsCommandList_Reset(r.cmd, allocator, null);
     #if DEBUG assert(S_OK == hr);
 
     heap := r.srv_heap;
@@ -678,17 +679,17 @@ create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attri
 
 init_command_encoder :: (r: *Renderer) -> bool {
     log("init_command_encoder...");
-    if ID3D12Device_CreateCommandAllocator(r.device, .DIRECT, *uid(ID3D12CommandAllocator_UUID), xx *r.command_allocator) != S_OK {
+    for i: 0..FRAME_COUNT-1 {
+      if ID3D12Device_CreateCommandAllocator(r.device, .DIRECT, *uid(ID3D12CommandAllocator_UUID), xx *r.command_allocators[i]) != S_OK {
         #if ASSERT_ON_FAIL assert(false, "device.CreateCommandAllocator failed.");
         return false;
-    }
+      }
 
-    for i: 0..FRAME_COUNT-1 {
-        if ID3D12Device_CreateCommandList(r.device, 0, .DIRECT, r.command_allocator, null, *uid(ID3D12GraphicsCommandList_UUID), xx *r.command_lists[i]) != S_OK {
-            #if ASSERT_ON_FAIL assert(false, "device.CreateCommandList failed.");
-            return false;
-        }
-        ID3D12GraphicsCommandList_Close(r.command_lists[i]);
+      if ID3D12Device_CreateCommandList(r.device, 0, .DIRECT, r.command_allocators[i], null, *uid(ID3D12GraphicsCommandList_UUID), xx *r.command_lists[i]) != S_OK {
+        #if ASSERT_ON_FAIL assert(false, "device.CreateCommandList failed.");
+        return false;
+      }
+      ID3D12GraphicsCommandList_Close(r.command_lists[i]);
     }
 
     if ID3D12Device_CreateFence(r.device, 0, .NONE, *uid(ID3D12Fence_UUID), xx *r.submit_fence) != S_OK {
@@ -737,7 +738,7 @@ deinit_device :: (r: *Renderer) {
             if ok == S_OK {
                 ID3D12DebugDevice_ReportLiveDeviceObjects(debug_device, D3D12_RLDO_FLAGS.DETAIL | .IGNORE_INTERNAL);
                 IUnknown_Release(debug_device);
-                print_debug_msgs(r.info_queue);
+                print_debug_msgs(r.info_queue, hide_live_device = true);
             }
         } else {
             IUnknown_Release(r.device);
@@ -967,7 +968,9 @@ deinit_command_encoder :: (r: *Renderer) {
 
     if r.upload_list       { IUnknown_Release(r.upload_list);       r.upload_list       = null; }
     if r.upload_allocator  { IUnknown_Release(r.upload_allocator);  r.upload_allocator  = null; }
-    if r.command_allocator { IUnknown_Release(r.command_allocator); r.command_allocator = null; }
+    for * r.command_allocators {
+      if it.* { IUnknown_Release(it.*); it.* = null; }
+    }
 
     r.upload_open = false;
 
@@ -1020,7 +1023,7 @@ compile_shader :: (source: string, entry_point: string, shader_model: string) ->
     return bytecode, true;
 }
 
-print_debug_msgs :: (info_queue: *ID3D12InfoQueue) {
+print_debug_msgs :: (info_queue: *ID3D12InfoQueue, hide_live_device := false) {
     if !info_queue return;
     msgs_count := ID3D12InfoQueue_GetNumStoredMessages(info_queue);
     if msgs_count == 0 return;
@@ -1032,6 +1035,7 @@ print_debug_msgs :: (info_queue: *ID3D12InfoQueue) {
         msg: *D3D12_MESSAGE = xx alloc(xx size);
         defer free(msg);
         ID3D12InfoQueue_GetMessageA(info_queue, it, msg, *size);
+        if hide_live_device && msg.ID == .LIVE_DEVICE continue;
 
         str: string;
         str.data  = msg.pDescription;

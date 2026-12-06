@@ -51,25 +51,14 @@ main :: () {
     if !upload_all_textures(*renderer) return;
     defer destroy_all_gpu_textures(*renderer);
 
+    if !load_all_fonts() return;
+    defer free_all_fonts();
+
     create_test_tiles();
     defer free_tiles();
 
     if !create_tile_meshes(*renderer) return;
     defer destroy_tile_meshes(*renderer);
-
-    // Game entities - initialization
-    /*
-    hello_triangle: Triangle;
-    mesh_ok: bool;
-    hello_triangle.mesh, mesh_ok = create_ndc_mesh(*renderer, hello_triangle.vertices);
-    if !mesh_ok return;
-    defer renderer_destroy_vertex_buffer(*renderer, *hello_triangle.mesh);
-
-    hello_quad: Quad;
-    hello_quad.mesh, mesh_ok = create_ndc_mesh(*renderer, hello_quad.vertices);
-    if !mesh_ok return;
-    defer renderer_destroy_vertex_buffer(*renderer, *hello_quad.mesh);
-    */
 
     // Running the engine
     init_ok = true;
@@ -110,10 +99,6 @@ main :: () {
             view_projection := camera_view_projection(main_camera, aspect);
 
             draw_tiles(*renderer, view_projection);
-
-            // Leaving it for now
-            // draw_ndc_mesh(*renderer, hello_triangle.mesh);
-            // draw_ndc_mesh(*renderer, hello_quad.mesh);  // Drawn last, so it's on top.
         }
     }
 }
