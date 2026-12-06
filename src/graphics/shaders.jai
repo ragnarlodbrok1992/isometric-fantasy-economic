@@ -107,3 +107,46 @@ float4 PSMain(PSInput input) : SV_TARGET
 }
 
 DONE;
+
+TEXT_SHADER_HLSL :: #string DONE
+
+cbuffer Screen : register(b0)
+{
+  float2 screen_size;
+};
+
+Texture2D font_atlas : register(t0);
+SamplerState font_sampler : register(s0);
+
+struct VSInput
+{
+  float2 position : POSITION;
+  float2 uv : TEXCOORD;
+  float4 color : COLOR;
+};
+
+struct PSInput
+{
+  float4 position : SV_POSITION;
+  float2 uv : TEXCOORD0;
+  float4 color : COLOR;
+};
+
+PSInput VSMain(VSInput input)
+{
+  PSInput result;
+  float2 ndc = float2(input.position.x / screen_size.x * 2.0 - 1.0,
+                      1.0 - input.position.y / screen_size.y * 2.0);
+  result.position = float4(ndc, 0.0, 1.0);
+  result.uv = input.uv;
+  result.color = input.color;
+  return result;
+}
+
+float4 PSMain(PSInput input) : SV_TARGET
+{
+  float coverage = font_atlas.Sample(font_sampler, input.uv).a;
+  return float4(input.color.rgb, input.color.a * coverage);
+}
+
+DONE;

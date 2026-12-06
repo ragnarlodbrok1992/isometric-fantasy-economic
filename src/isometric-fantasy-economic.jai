@@ -57,6 +57,24 @@ main :: () {
     if !upload_all_fonts(*renderer) return;
     defer destroy_all_gpu_fonts(*renderer);
 
+    // TEMPORARY
+    atlas_font := get_font(.UI);
+    ax, ay := 20.0, 20.0;
+    aw := cast(float) atlas_font.atlas.width;
+    ah := cast(float) atlas_font.atlas.height;
+    WHITE :: float.[1, 1, 1, 1];
+    atlas_quad := Vertex_Text.[
+      .{.[ax, ay], .[0, 0], WHITE},
+      .{.[ax + aw, ay], .[1, 0], WHITE},
+      .{.[ax + aw, ay + ah], .[1, 1], WHITE},
+      .{.[ax, ay], .[0, 0], WHITE},
+      .{.[ax + aw, ay + ah], .[1, 1], WHITE},
+      .{.[ax, ay + ah], .[0, 1], WHITE},
+    ];
+    atlas_vb, atlas_vb_ok := renderer_create_vertex_buffer(*renderer, atlas_quad.data, xx atlas_quad.count, size_of(Vertex_Text));
+    if !atlas_vb_ok return;
+    defer renderer_destroy_vertex_buffer(*renderer, *atlas_vb);
+
     create_test_tiles();
     defer free_tiles();
 
@@ -102,6 +120,8 @@ main :: () {
             view_projection := camera_view_projection(main_camera, aspect);
 
             draw_tiles(*renderer, view_projection);
+            // Temporary text draw
+            draw_text_vertices(*renderer, atlas_vb, *atlas_font.gpu);
         }
     }
 }

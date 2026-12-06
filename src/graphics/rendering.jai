@@ -15,8 +15,15 @@ Vertex_World :: struct {
   color: [3] float;
 }
 
+Vertex_Text :: struct {
+  position: [2] float;
+  uv: [2] float;
+  color: [4] float;
+}
+
 #assert size_of(Vertex_World) == 24;
 #assert size_of(Vertex_NDC) == 20;
+#assert size_of(Vertex_Text) == 32;
 
 VERTEX_NDC_LAYOUT :: Vertex_Attribute.[
   .{"POSITION", .FLOAT2, 0},
@@ -28,6 +35,12 @@ VERTEX_WORLD_LAYOUT :: Vertex_Attribute.[
   .{"COLOR",    .FLOAT3, 12},
 ];
 
+VERTEX_TEXT_LAYOUT :: Vertex_Attribute.[
+  .{"POSITION", .FLOAT2, 0},
+  .{"TEXCOORD", .FLOAT2, 8},
+  .{"COLOR",    .FLOAT4, 16},
+];
+
 rendering_init :: (r: *Renderer) -> bool {
     ok: bool;
     ndc_pipeline, ok = renderer_create_pipeline(r, NDC_SHADER_HLSL, VERTEX_NDC_LAYOUT);
@@ -35,10 +48,13 @@ rendering_init :: (r: *Renderer) -> bool {
     world_pipeline, ok = renderer_create_pipeline(r, WORLD_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16);
     if !ok return false;
     world_texture_pipeline, ok = renderer_create_pipeline(r, WORLD_TEXTURE_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, uses_texture = true);
+    if !ok return false;
+    text_pipeline, ok = renderer_create_pipeline(r, TEXT_SHADER_HLSL, VERTEX_TEXT_LAYOUT, root_constant_count = 2, uses_texture = true, blend = .ALPHA);
     return ok;
 }
 
 rendering_shutdown :: (r: *Renderer) {
+  renderer_destroy_pipeline(r, *text_pipeline);
   renderer_destroy_pipeline(r, *world_texture_pipeline);
   renderer_destroy_pipeline(r, *world_pipeline);
   renderer_destroy_pipeline(r, *ndc_pipeline);
@@ -66,8 +82,14 @@ draw_world_textured_mesh :: (r: *Renderer, vb: Vertex_Buffer, view_projection: M
   renderer_draw(r, world_texture_pipeline, vb, view_projection.floats, texture);
 }
 
+draw_text_vertices :: (r: *Renderer, vb: Vertex_Buffer, atlas: *Gpu_Texture) {
+  screen_size := float.[cast(float) r.width, cast(float) r.height];
+  renderer_draw(r, text_pipeline, vb, screen_size, atlas);
+}
+
 #scope_file
 
 ndc_pipeline: Pipeline;
 world_pipeline: Pipeline;
 world_texture_pipeline: Pipeline;
+text_pipeline: Pipeline;
