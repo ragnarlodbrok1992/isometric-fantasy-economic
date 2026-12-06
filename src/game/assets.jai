@@ -145,6 +145,8 @@ Font :: struct {
   ascender: s32;
   atlas: Image;
   glyphs: [GLYPH_COUNT] Glyph;
+
+  gpu: Gpu_Texture;
 }
 
 get_font :: (id: Font_Id) -> *Font {
@@ -181,6 +183,24 @@ free_all_fonts :: () {
     array_free(it.atlas.pixels);
     it.atlas = .{};
   }
+}
+
+upload_all_fonts :: (r: *Renderer) -> bool {
+  for * fonts {
+    ok: bool;
+    it.gpu, ok = renderer_create_texture(r, it.atlas.pixels.data, cast(u32) it.atlas.width, cast(u32) it.atlas.height);
+    if !ok {
+      log_error("upload_all_fonts: can't upload the atlas of font %.", it.id);
+      destroy_all_gpu_fonts(r);
+      return false;
+    }
+    log("Font % atlas uploaded. %x%, srv slot: %.", it.id, it.gpu.width, it.gpu.height, it.gpu.srv_index);
+  }
+  return true;
+}
+
+destroy_all_gpu_fonts :: (r: *Renderer) {
+  for * fonts renderer_destroy_texture(r, *it.gpu);
 }
 
 bake_font :: (library: FT_Library, font: *Font) -> bool {

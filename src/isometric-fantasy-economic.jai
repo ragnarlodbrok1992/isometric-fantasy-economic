@@ -54,6 +54,9 @@ main :: () {
     if !load_all_fonts() return;
     defer free_all_fonts();
 
+    if !upload_all_fonts(*renderer) return;
+    defer destroy_all_gpu_fonts(*renderer);
+
     create_test_tiles();
     defer free_tiles();
 

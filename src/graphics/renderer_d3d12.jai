@@ -28,6 +28,11 @@ Pipeline :: struct {
     texture_root_index: u32;
 }
 
+Blend_Mode :: enum u8 {
+  OPAQUE;
+  ALPHA;
+}
+
 // API-neutral description of one vertex attribute, for renderer_create_pipeline.
 Vertex_Format :: enum u8 {
     FLOAT2;
@@ -47,6 +52,15 @@ Vertex_Buffer :: struct {
     resource:     *ID3D12Resource;
     view:         D3D12_VERTEX_BUFFER_VIEW;
     vertex_count: u32;
+}
+
+Dynamic_Vertex_Buffer :: struct {
+  slots: [FRAME_COUNT] Vertex_Buffer;
+  mapped: [FRAME_COUNT] *u8;
+  capacity: u32;
+  stride: u32;
+  last_write_frame: u64;
+  overflow_logged: bool;
 }
 
 Gpu_Texture :: struct {
@@ -217,9 +231,9 @@ renderer_end_frame :: (r: *Renderer) {
 // Part 3: resources and draw calls (used by rendering.jai, API-neutral signatures)
 // ---------------------------------------------------------------------------
 
-renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32 = 0, uses_texture := false) -> Pipeline, bool {
+renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32 = 0, blend := Blend_Mode.OPAQUE, uses_texture := false) -> Pipeline, bool {
     p: Pipeline;
-    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, *p) {
+    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, blend, *p) {
         release_pipeline(*p);
         return .{}, false;
     }
@@ -244,6 +258,46 @@ renderer_create_vertex_buffer :: (r: *Renderer, data: *void, vertex_count: u32, 
 renderer_destroy_vertex_buffer :: (r: *Renderer, vb: *Vertex_Buffer) {
     queue_wait_idle(r);  // The GPU may still be using it.
     release_vertex_buffer(vb);
+}
+
+renderer_create_dynamic_vertex_buffer :: (r: *Renderer, capacity: u32, stride: u32) -> Dynamic_Vertex_Buffer, bool {
+  dvb: Dynamic_Vertex_Buffer;
+  if !create_dynamic_vertex_buffer(r, capacity, stride, *dvb) {
+    release_dynamic_vertex_buffer(*dvb);
+    return .{}, false;
+  }
+  return dvb, true;
+}
+
+renderer_destroy_dynamic_vertex_buffer :: (r: *Renderer, dvb: *Dynamic_Vertex_Buffer) {
+  queue_wait_idle(r);
+  release_dynamic_vertex_buffer(dvb);
+}
+
+renderer_write_dynamic_vertices :: (r: *Renderer, dvb: *Dynamic_Vertex_Buffer, data: *void, vertex_count: u32) -> Vertex_Buffer {
+  assert(r.cmd != null, "renderer_write_dynamic_vertices called outside begin/end frame.");
+  assert(dvb.slots[0].resource != null, "renderer_write_dynamic_vertices: the buffer was never created, or was destroyed.");
+
+  frame := r.submit_counter + 1;
+  assert(dvb.last_write_frame != frame, "renderer_write_dynamic_vertices: called twice in one frame; the second call would overwrite vertices the first draw still needs.");
+  dvb.last_write_frame = frame;
+
+  count := vertex_count;
+  if count > dvb.capacity {
+    if !dvb.overflow_logged {
+      log_error("renderer_write_dynamic_vertices: % vertices, capacity is %; the rest are dropped (logged once).", vertex_count, dvb.capacity);
+      dvb.overflow_logged = true;
+    }
+    count = dvb.capacity;
+  }
+
+  slot := r.active_frame_index;
+  memcpy(dvb.mapped[slot], data, count * dvb.stride);
+  
+  vb := dvb.slots[slot];
+  vb.view.SizeInBytes = count * dvb.stride;
+  vb.vertex_count = count;
+  return vb;
 }
 
 // Requires tightly packed RGBA8 and cannot be called during a frame
@@ -523,7 +577,7 @@ init_render_context :: (r: *Renderer) -> bool {
     return true;
 }
 
-create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32, uses_texture: bool, p: *Pipeline) -> bool {
+create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32, uses_texture: bool, blend: Blend_Mode, p: *Pipeline) -> bool {
     log("create_pipeline...");
     // A root signature holds at most 64 32-bit values in total.
     #if ASSERT_ON_FAIL assert(root_constant_count <= 64, "create_pipeline: too many root constants (%).", root_constant_count);
@@ -647,6 +701,17 @@ create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attri
         de.BlendState.RenderTarget[i].DestBlendAlpha = .ZERO;
         de.BlendState.RenderTarget[i].BlendOpAlpha   = .ADD;
         de.BlendState.RenderTarget[i].RenderTargetWriteMask = cast(u8) D3D12_COLOR_WRITE_ENABLE.ALL;
+    }
+
+    if blend == .ALPHA {
+      // color = src * src.a + dest * (1 - src.a)
+      // alpha = src.a       + dest.a * (1 - src.a)
+      target := *de.BlendState.RenderTarget[0];
+      target.BlendEnable = .TRUE;
+      target.SrcBlend = .SRC_ALPHA;
+      target.DestBlend = .INV_SRC_ALPHA;
+      target.SrcBlendAlpha = .ONE;
+      target.DestBlendAlpha = .INV_SRC_ALPHA;
     }
 
     de.RasterizerState.FillMode              = .SOLID;
@@ -806,25 +871,7 @@ release_pipeline :: (p: *Pipeline) {
 create_vertex_buffer :: (r: *Renderer, data: *void, vertex_count: u32, stride: u32, vb: *Vertex_Buffer) -> bool {
     size := vertex_count * stride;
 
-    // Upload heap: the CPU writes it, the GPU reads it directly. Fine for small
-    // vertex buffers; big static meshes would be copied to a DEFAULT heap instead.
-    heap_props: D3D12_HEAP_PROPERTIES;
-    heap_props.Type = .UPLOAD;
-
-    desc: D3D12_RESOURCE_DESC;
-    desc.Dimension        = .BUFFER;
-    desc.Width            = size;
-    desc.Height           = 1;
-    desc.DepthOrArraySize = 1;
-    desc.MipLevels        = 1;
-    desc.Format           = .UNKNOWN;
-    desc.SampleDesc.Count = 1;
-    desc.Layout           = .ROW_MAJOR;
-
-    if ID3D12Device_CreateCommittedResource(r.device, *heap_props, .NONE, *desc, .GENERIC_READ, null, *uid(ID3D12Resource_UUID), xx *vb.resource) != S_OK {
-        #if ASSERT_ON_FAIL assert(false, "device.CreateCommittedResource failed.");
-        return false;
-    }
+    if !create_upload_buffer(r, size, *vb.resource) return false;
 
     mapped: *void;
     read_range: D3D12_RANGE;  // Empty: the CPU never reads this buffer.
@@ -845,6 +892,57 @@ create_vertex_buffer :: (r: *Renderer, data: *void, vertex_count: u32, stride: u
 release_vertex_buffer :: (vb: *Vertex_Buffer) {
     if vb.resource { IUnknown_Release(vb.resource); vb.resource = null; }
     vb.* = .{};
+}
+
+create_dynamic_vertex_buffer :: (r: *Renderer, capacity: u32, stride: u32, dvb: *Dynamic_Vertex_Buffer) -> bool {
+  dvb.capacity = capacity;
+  dvb.stride = stride;
+  size := capacity * stride;
+
+  for i: 0..FRAME_COUNT - 1 {
+    vb := *dvb.slots[i];
+    if !create_upload_buffer(r, size, *vb.resource) return false;
+
+    read_range: D3D12_RANGE;
+    if ID3D12Resource_Map(vb.resource, 0, *read_range, xx *dvb.mapped[i]) != S_OK {
+      #if ASSERT_ON_FAIL assert(false, "resource.Map (dynamic) failed.");
+      return false;
+    }
+
+    vb.view.BufferLocation = ID3D12Resource_GetGPUVirtualAddress(vb.resource);
+    vb.view.StrideInBytes = stride;
+  }
+
+  return true;
+}
+
+release_dynamic_vertex_buffer :: (dvb: *Dynamic_Vertex_Buffer) {
+  for i: 0..FRAME_COUNT - 1 {
+    if dvb.mapped[i] ID3D12Resource_Unmap(dvb.slots[i].resource, 0, null);
+    release_vertex_buffer(*dvb.slots[i]);
+  }
+  dvb.* = .{};
+}
+
+create_upload_buffer :: (r: *Renderer, size: u32, resource: **ID3D12Resource) -> bool {
+  heap_props: D3D12_HEAP_PROPERTIES;
+  heap_props.Type = .UPLOAD;
+
+  desc: D3D12_RESOURCE_DESC;
+  desc.Dimension = .BUFFER;
+  desc.Width = size;
+  desc.Height = 1;
+  desc.DepthOrArraySize = 1;
+  desc.MipLevels = 1;
+  desc.Format = .UNKNOWN;
+  desc.SampleDesc.Count = 1;
+  desc.Layout = .ROW_MAJOR;
+
+  if ID3D12Device_CreateCommittedResource(r.device, *heap_props, .NONE, *desc, .GENERIC_READ, null, *uid(ID3D12Resource_UUID), xx resource) != S_OK {
+    #if ASSERT_ON_FAIL assert(false, "device.CreateCommittedResource failed.");
+    return false;
+  }
+  return true;
 }
 
 TEXTURE_FORMAT :: DXGI_FORMAT.R8G8B8A8_UNORM_SRGB;
