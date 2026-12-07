@@ -1,12 +1,16 @@
 // Current assets - static definitions
 textures := Texture.[
   .{id = .MISSING, file = "textures/missing_texture.png"},
-  .{id = .GRASS, file = "textures/grass_noise.png"},
+  .{id = .GRASS,   file = "textures/grass_noise.png"},
+  .{id = .DIRT,    file = "textures/dirt_noise.png"},
+  .{id = .SAND,    file = "textures/sand_noise.png"},
 ];
 
 Texture_Id :: enum {
   MISSING;
   GRASS;
+  DIRT;
+  SAND;
 }
 
 #assert textures.count == enum_highest_value(Texture_Id) + 1 "texture needs one entry per Texture_Id.";
@@ -34,6 +38,18 @@ Texture :: struct {
 // Functions
 get_texture :: (id: Texture_Id) -> *Texture {
   return *textures[id];
+}
+
+random_texture_id :: (low: Texture_Id, high: Texture_Id) -> Texture_Id {
+  assert(low <= high);
+  span := cast(u64) (high - low) + 1;
+  return cast(Texture_Id) (cast(s64) low + cast(s64) (random_get() % span));
+}
+
+random_enum :: ($T: Type) -> T {
+  low, high := enum_range(T);
+  span := cast(u64) (high - low + 1);
+  return cast(T) (low + cast(s64) (random_get() % span));
 }
 
 load_all_textures :: () -> bool {
@@ -291,6 +307,7 @@ bake_font :: (library: FT_Library, font: *Font) -> bool {
 
 #import "System";
 #import "String";
+#import "Random";
 
 #import "stb_image";
 #import "freetype";

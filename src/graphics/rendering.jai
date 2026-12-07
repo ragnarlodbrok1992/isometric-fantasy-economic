@@ -2,6 +2,7 @@
 // Pipeline handle type, never D3D12 calls directly.
 
 #import "Math";
+#import "Unicode";
 
 CLEAR_COLOR :: float.[0.1, 0.2, 0.4, 1.0];
 
@@ -50,10 +51,18 @@ rendering_init :: (r: *Renderer) -> bool {
     world_texture_pipeline, ok = renderer_create_pipeline(r, WORLD_TEXTURE_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, uses_texture = true);
     if !ok return false;
     text_pipeline, ok = renderer_create_pipeline(r, TEXT_SHADER_HLSL, VERTEX_TEXT_LAYOUT, root_constant_count = 2, uses_texture = true, blend = .ALPHA);
-    return ok;
+    if !ok return false;
+
+    text_buffer, ok = renderer_create_dynamic_vertex_buffer(r, MAX_TEXT_GLYPHS * 6, size_of(Vertex_Text));
+    if !ok return false;
+
+    array_reserve(*text_vertices, MAX_TEXT_GLYPHS * 6);
+    return true;
 }
 
 rendering_shutdown :: (r: *Renderer) {
+  array_reset(*text_vertices);
+  renderer_destroy_dynamic_vertex_buffer(r, *text_buffer);
   renderer_destroy_pipeline(r, *text_pipeline);
   renderer_destroy_pipeline(r, *world_texture_pipeline);
   renderer_destroy_pipeline(r, *world_pipeline);
@@ -87,9 +96,67 @@ draw_text_vertices :: (r: *Renderer, vb: Vertex_Buffer, atlas: *Gpu_Texture) {
   renderer_draw(r, text_pipeline, vb, screen_size, atlas);
 }
 
+MAX_TEXT_GLYPHS :: 4096;
+WHITE :: float.[1, 1, 1, 1];
+
+draw_text :: (font: *Font, text: string, x: float, y: float, color := WHITE) {
+  if !text_font text_font = font;
+  assert(text_font == font, "draw_text: font % after font % in one frame; only one font per text_flush for now.", font.id, text_font.id);
+
+  start_x := floor(x + 0.5);
+  pen_x := start_x;
+  baseline := floor(y + 0.5) + font.ascender;
+
+  rest := text;
+  while rest.count {
+    c := utf8_next_character(*rest);
+
+    if c == #char "\n" {
+      pen_x = start_x;
+      baseline += font.line_height;
+      continue;
+    }
+
+    glyph := get_glyph(font, c);
+    if glyph.width > 0 && glyph.height > 0 {
+      x0 := pen_x + glyph.left;
+      y0 := baseline - glyph.top;
+      x1 := x0 + glyph.width;
+      y1 := y0 + glyph.height;
+      u0, v0 := glyph.uv_min.x, glyph.uv_min.y;
+      u1, v1 := glyph.uv_max.x, glyph.uv_max.y;
+
+      array_add(*text_vertices,
+      .{.[x0, y0], .[u0, v0], color},
+      .{.[x1, y0], .[u1, v0], color},
+      .{.[x1, y1], .[u1, v1], color},
+      .{.[x0, y0], .[u0, v0], color},
+      .{.[x1, y1], .[u1, v1], color},
+      .{.[x0, y1], .[u0, v1], color});
+    }
+    pen_x += cast(float) glyph.advance;
+  }
+}
+
+text_flush :: (r: *Renderer) {
+  defer {
+    text_vertices.count = 0;
+    text_font = null;
+  }
+
+  if !text_vertices.count return;
+
+  vb := renderer_write_dynamic_vertices(r, *text_buffer, text_vertices.data, cast(u32) text_vertices.count);
+  draw_text_vertices(r, vb, *text_font.gpu);
+}
+
 #scope_file
 
 ndc_pipeline: Pipeline;
 world_pipeline: Pipeline;
 world_texture_pipeline: Pipeline;
 text_pipeline: Pipeline;
+
+text_buffer: Dynamic_Vertex_Buffer;
+text_vertices: [..] Vertex_Text;
+text_font: *Font;

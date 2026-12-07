@@ -22,6 +22,25 @@ WINDOW_HEIGHT : s32 = 720;
 DEBUG          :: true;
 ASSERT_ON_FAIL :: true;
 BREAK_ON_ERROR :: false;
+FPS_UPDATE_SECONDS :: 0.5;
+
+Fps_Counter :: struct {
+  frames: int;
+  elapsed: float64;
+  fps: float64;
+  ms: float64;
+}
+
+fps_counter_update :: (c: *Fps_Counter, dt: float64) {
+  c.frames += 1;
+  c.elapsed += dt;
+  if c.elapsed >= FPS_UPDATE_SECONDS {
+    c.fps = c.frames / c.elapsed;
+    c.ms = 1000.0 * c.elapsed / c.frames;
+    c.frames = 0;
+    c.elapsed = 0;
+  }
+}
 
 // Entities - game
 
@@ -31,7 +50,7 @@ main :: () {
     init_ok := false;
 
     defer {
-      if init_ok print("All wne well, goodbye...\n");
+      if init_ok print("All went well, goodbye...\n");
       else print("Startup failed, goodbye...\n");
     }
 
@@ -57,24 +76,6 @@ main :: () {
     if !upload_all_fonts(*renderer) return;
     defer destroy_all_gpu_fonts(*renderer);
 
-    // TEMPORARY
-    atlas_font := get_font(.UI);
-    ax, ay := 20.0, 20.0;
-    aw := cast(float) atlas_font.atlas.width;
-    ah := cast(float) atlas_font.atlas.height;
-    WHITE :: float.[1, 1, 1, 1];
-    atlas_quad := Vertex_Text.[
-      .{.[ax, ay], .[0, 0], WHITE},
-      .{.[ax + aw, ay], .[1, 0], WHITE},
-      .{.[ax + aw, ay + ah], .[1, 1], WHITE},
-      .{.[ax, ay], .[0, 0], WHITE},
-      .{.[ax + aw, ay + ah], .[1, 1], WHITE},
-      .{.[ax, ay + ah], .[0, 1], WHITE},
-    ];
-    atlas_vb, atlas_vb_ok := renderer_create_vertex_buffer(*renderer, atlas_quad.data, xx atlas_quad.count, size_of(Vertex_Text));
-    if !atlas_vb_ok return;
-    defer renderer_destroy_vertex_buffer(*renderer, *atlas_vb);
-
     create_test_tiles();
     defer free_tiles();
 
@@ -85,11 +86,15 @@ main :: () {
     init_ok = true;
     last_time := seconds_since_init();
     quit_engine := false;
+    fps: Fps_Counter;
+
     while !quit_engine {
+        reset_temporary_storage();
         Input.update_window_events();
 
         now := seconds_since_init();
         dt := cast(float) (now - last_time);
+        fps_counter_update(*fps, now - last_time);
         last_time = now;
 
         for Input.get_window_resizes() {
@@ -115,13 +120,15 @@ main :: () {
 
         if renderer_begin_frame(*renderer, CLEAR_COLOR) {
             defer renderer_end_frame(*renderer);
+            defer text_flush(*renderer);
 
             aspect := cast(float) WINDOW_WIDTH / max(WINDOW_HEIGHT, 1);
             view_projection := camera_view_projection(main_camera, aspect);
 
             draw_tiles(*renderer, view_projection);
-            // Temporary text draw
-            draw_text_vertices(*renderer, atlas_vb, *atlas_font.gpu);
+
+            fps_text := tprint("FPS: % (% ms)", FormatFloat.{value = fps.fps, trailing_width = 0}, FormatFloat.{value = fps.ms, trailing_width = 2, zero_removal = .NO});
+            draw_text(get_font(.UI), fps_text, 10, 10);
         }
     }
 }

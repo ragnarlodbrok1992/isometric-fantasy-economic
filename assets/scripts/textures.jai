@@ -1,5 +1,9 @@
 // How to run this script (and any other): jai -quiet -o <name_of_the_script>.jai - <args>
 
+GRASS_GREEN_BASE : RGB : .{34,   85,  34};
+DIRT_BROWN_BASE  : RGB : .{113,  70,  19};
+SAND_SANDY_BASE  : RGB : .{218, 203, 164};
+
 print_help :: () {
   print("textures.jai --> args for this script are:\n");
   print("\tgenerate: generate the textures (all of them for now).\n");
@@ -32,11 +36,28 @@ print_help :: () {
       }
 
       // 2. Noise
+      // a. grass
+      // b. dirt
+      // c. sand
       {
         img := make_image(128, 128);
         defer free_image(*img);
-        generate_noise(*img, seed = 1234, base = .{34, 85, 34}, spread = 30);
+        generate_noise(*img, seed = 1234, base = GRASS_GREEN_BASE, spread = 30);
         save_png(img, tprint("%/grass_noise.png", out_dir));
+      }
+
+      {
+        img := make_image(128, 128);
+        defer free_image(*img);
+        generate_noise(*img, seed = 1234, base = DIRT_BROWN_BASE, spread = 30);
+        save_png(img, tprint("%/dirt_noise.png", out_dir));
+      }
+
+      {
+        img := make_image(128, 128);
+        defer free_image(*img);
+        generate_noise(*img, seed = 1234, base = SAND_SANDY_BASE, spread = 30);
+        save_png(img, tprint("%/sand_noise.png", out_dir));
       }
     }
   }

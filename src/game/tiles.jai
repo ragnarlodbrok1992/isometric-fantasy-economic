@@ -38,11 +38,14 @@ find_tile :: (grid_pos: Vec2i) -> *Tile {
   return null;
 }
 
+TEST_TILES_SIZE :: 64;
+
 create_test_tiles :: () {
-  add_tile(.{0, 0}, .GRASS);
-  add_tile(.{1, 0}, .MISSING);
-  add_tile(.{1, 1}, .GRASS);
-  add_tile(.{0, 1}, .MISSING);
+  for x: 0..cast(s32)TEST_TILES_SIZE {
+    for y: 0..cast(s32)TEST_TILES_SIZE {
+      add_tile(Vec2i.{x, y}, random_texture_id(.GRASS, .SAND));
+    }
+  }
 }
 
 free_tiles :: () {
