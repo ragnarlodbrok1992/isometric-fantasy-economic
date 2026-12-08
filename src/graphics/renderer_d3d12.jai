@@ -318,7 +318,12 @@ renderer_destroy_texture :: (r: *Renderer, t: *Gpu_Texture) {
 // Only valid between renderer_begin_frame and renderer_end_frame.
 // texture: needed exactly when the pipeline was created with uses_texture.
 renderer_draw :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, root_constants: [] float = .[], texture: *Gpu_Texture = null) {
+  renderer_draw_range(r, p, vb, 0, vb.vertex_count, root_constants, texture);
+}
+
+renderer_draw_range :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, first_vertex: u32, vertex_count: u32, root_constants: [] float = .[], texture: *Gpu_Texture = null) {
     assert(r.cmd != null, "renderer_draw called outside begin/end frame.");
+    assert(cast(u64) first_vertex + vertex_count <= vb.vertex_count, "renderer_draw_range: verticex %..% are outside the buffer of % vertices.", first_vertex, cast(u64) first_vertex + vertex_count, vb.vertex_count);
     assert(root_constants.count == p.root_constant_count, "renderer_draw: got % root constants, the pipeline needs %.", root_constants.count, p.root_constant_count);
     assert((texture != null) == p.uses_texture, "renderer_draw: texture given %, the pipeline uses a texture: %.", texture != null, p.uses_texture);
     assert(texture == null || texture.resource != null, "renderer_draw: the texture was never created, or was destroyed.");
@@ -337,7 +342,7 @@ renderer_draw :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, root_constants: 
 
     ID3D12GraphicsCommandList_IASetPrimitiveTopology(r.cmd, .TRIANGLELIST);
     ID3D12GraphicsCommandList_IASetVertexBuffers    (r.cmd, 0, 1, *view);
-    ID3D12GraphicsCommandList_DrawInstanced         (r.cmd, vb.vertex_count, 1, 0, 0);
+    ID3D12GraphicsCommandList_DrawInstanced         (r.cmd, vertex_count, 1, first_vertex, 0);
 }
 
 // ---------------------------------------------------------------------------

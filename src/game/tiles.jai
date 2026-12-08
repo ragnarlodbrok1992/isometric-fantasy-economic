@@ -8,16 +8,29 @@ Tile :: struct {
   id: u32;
   grid_pos: Vec2i;
   texture: Texture_Id;
-
-  mesh: Vertex_Buffer;
 }
 
 Vec2i :: struct {
   x, y: s32;
 }
 
+VERTICES_PER_TILE :: 6;
+TEXTURE_ID_COUNT :: #run enum_highest_value(Texture_Id) + 1;
+
+Tile_Batch :: struct {
+  first_vertex: u32;
+  vertex_count: u32;
+}
+
+tile_mesh: Vertex_Buffer;
+tile_batches: [TEXTURE_ID_COUNT] Tile_Batch;
+
 draw_tiles :: (r: *Renderer, view_projection: Matrix4) {
-  for tiles draw_world_textured_mesh(r, it.mesh, view_projection, *get_texture(it.texture).gpu);
+  for batch, texture_index: tile_batches {
+    if batch.vertex_count == 0 continue;
+    texture := get_texture(cast(Texture_Id) texture_index);
+    draw_world_textured_mesh_range(r, tile_mesh, batch.first_vertex, batch.vertex_count, view_projection, *texture.gpu);
+  }
 }
 
 add_tile :: (grid_pos: Vec2i, texture: Texture_Id) -> *Tile {
@@ -53,42 +66,48 @@ free_tiles :: () {
 }
 
 create_tile_meshes :: (r: *Renderer) -> bool {
-  for * tiles {
-    if !create_tile_mesh(r, it) {
-      log_error("create_tile_meshes: mesh for tile % at % failed.", it.id, it.grid_pos);
-      destroy_tile_meshes(r);
-      return false;
+  vertices: [..] Vertex_World;
+  defer array_reset(*vertices);
+  array_reserve(*vertices, tiles.count * VERTICES_PER_TILE);
+
+  for * batch, texture_index: tile_batches {
+    batch.first_vertex = cast(u32) vertices.count;
+    for tiles {
+      if cast(int) it.texture == texture_index add_tile_vertices(*vertices, it.grid_pos);
     }
+    batch.vertex_count = cast(u32) vertices.count - batch.first_vertex;
   }
-  return true;
-}
 
-create_tile_mesh :: (r: *Renderer, tile: *Tile) -> bool {
-  lo := tile_world_min(tile.grid_pos);
-  hi := tile_world_max(tile.grid_pos);
-  color := float.[1.0, 1.0, 1.0];
-
-  top_left     := Vertex_World.{.[lo.x, hi.y, 0], color};
-  top_right    := Vertex_World.{.[hi.x, hi.y, 0], color};
-  bottom_right := Vertex_World.{.[hi.x, lo.y, 0], color};
-  bottom_left  := Vertex_World.{.[lo.x, lo.y, 0], color};
-
-  vertices := Vertex_World.[
-      top_left, top_right, bottom_right,
-      top_left, bottom_right, bottom_left,
-  ];
+  if vertices.count == 0 return true;
 
   ok: bool;
-  tile.mesh, ok = create_world_mesh(r, vertices);
+  tile_mesh, ok = create_world_mesh(r, vertices);
+  if !ok {
+    log_error("create_tile_meshes: vertex buffer for % tiles failed.", tiles.count);
+    for * tile_batches it.* = .{};
+  }
   return ok;
 }
 
-destroy_tile_meshes :: (r: *Renderer) {
-  for * tiles destroy_tile_mesh(r, it);
+add_tile_vertices :: (vertices: *[..] Vertex_World, grid_pos: Vec2i) {
+  lo := tile_world_min(grid_pos);
+  hi := tile_world_max(grid_pos);
+  color := float.[1.0, 1.0, 1.0];
+
+  top_left := Vertex_World.{.[lo.x, hi.y, 0], color};
+  top_right := Vertex_World.{.[hi.x, hi.y, 0], color};
+  bottom_right := Vertex_World.{.[hi.x, lo.y, 0], color};
+  bottom_left := Vertex_World.{.[lo.x, lo.y, 0], color};
+
+  array_add(vertices,
+    top_left, top_right, bottom_right,
+    top_left, bottom_right, bottom_left,
+  );
 }
 
-destroy_tile_mesh :: (r: *Renderer, tile: *Tile) {
-  renderer_destroy_vertex_buffer(r, *tile.mesh);
+destroy_tile_meshes :: (r: *Renderer) {
+  if tile_mesh.resource renderer_destroy_vertex_buffer(r, *tile_mesh);
+  for * tile_batches it.* = .{};
 }
 
 tile_world_min :: (grid_pos: Vec2i) -> Vector3 {

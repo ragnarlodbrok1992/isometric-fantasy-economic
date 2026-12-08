@@ -91,6 +91,10 @@ draw_world_textured_mesh :: (r: *Renderer, vb: Vertex_Buffer, view_projection: M
   renderer_draw(r, world_texture_pipeline, vb, view_projection.floats, texture);
 }
 
+draw_world_textured_mesh_range :: (r: *Renderer, vb: Vertex_Buffer, first_vertex: u32, vertex_count: u32, view_projection: Matrix4, texture: *Gpu_Texture) {
+  renderer_draw_range(r, world_texture_pipeline, vb, first_vertex, vertex_count, view_projection.floats, texture);
+}
+
 draw_text_vertices :: (r: *Renderer, vb: Vertex_Buffer, atlas: *Gpu_Texture) {
   screen_size := float.[cast(float) r.width, cast(float) r.height];
   renderer_draw(r, text_pipeline, vb, screen_size, atlas);
