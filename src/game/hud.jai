@@ -1,0 +1,28 @@
+// Compass
+
+COMPASS_WORLD_NORTH :: Vector3.{1, 0, 0};
+
+COMPASS_RADIUS :: 60.0;
+COMPASS_MARGIN :: 20.0;
+
+COMPASS_MAIN_LENGTH :: 1.0;
+COMPASS_MAIN_HALF_WIDTH :: 0.22;
+COMPASS_DIAGONAL_LENGTH :: 0.6;
+COMPASS_DIAGONAL_HALF_WIDTH :: 0.12;
+
+COMPASS_ARROW_COUNT :: 8;
+COMPASS_VERTEX_COUNT :: COMPASS_ARROW_COUNT * 2 * 3;
+
+COMPASS_NORTH_LIT :: float.[0.90, 0.20, 0.15];
+COMPASS_NORTH_SHADE :: float.[0.55, 0.10, 0.08];
+COMPASS_MAIN_LIT :: float.[0.92, 0.90, 0.85];
+COMPASS_MAIN_SHADE :: float.[0.45, 0.44, 0.42];
+COMPASS_DIAGONAL_LIT :: float.[0.75, 0.72, 0.65];
+COMPASS_DIAGONAL_SHADE :: float.[0.35, 0.33, 0.30];
+
+#scope_file
+
+compass_buffer: Dynamic_Vertex_Buffer;
+compass_vertices: [..] Vertex_NDC;
+
+compass_last_angle: float = 45.0 * DEGREES;

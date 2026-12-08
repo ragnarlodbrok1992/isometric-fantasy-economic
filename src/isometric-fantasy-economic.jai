@@ -12,6 +12,7 @@ Input  :: #import "Input";
 #load "game/camera.jai";
 #load "game/assets.jai";
 #load "game/tiles.jai";
+#load "game/hud.jai";
 
 WINDOW_TITLE :: "Isometric Fantasy Economic";
 
