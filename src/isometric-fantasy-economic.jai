@@ -10,9 +10,11 @@ Input  :: #import "Input";
 #load "graphics/graphics_entities.jai";
 
 #load "game/camera.jai";
-#load "game/assets.jai";
 #load "game/tiles.jai";
 #load "game/hud.jai";
+
+#load "game/assets/textures.jai";
+#load "game/assets/fonts.jai";
 
 WINDOW_TITLE :: "Isometric Fantasy Economic";
 
