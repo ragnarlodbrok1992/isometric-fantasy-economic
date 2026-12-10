@@ -83,6 +83,9 @@ main :: () {
     if !create_tile_meshes(*renderer) return;
     defer destroy_tile_meshes(*renderer);
 
+    if !compass_init(*renderer) return;
+    defer compass_shutdown(*renderer);
+
     // Running the engine
     init_ok = true;
     last_time := seconds_since_init();
@@ -127,6 +130,7 @@ main :: () {
             view_projection := camera_view_projection(main_camera, aspect);
 
             draw_tiles(*renderer, view_projection);
+            draw_compass(*renderer, camera_view(main_camera));
 
             fps_text := tprint("FPS: % (% ms)", FormatFloat.{value = fps.fps, trailing_width = 0}, FormatFloat.{value = fps.ms, trailing_width = 2, zero_removal = .NO});
             draw_text(get_font(.UI), fps_text, 10, 10);
