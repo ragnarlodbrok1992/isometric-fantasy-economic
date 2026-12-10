@@ -68,24 +68,22 @@ Compass_Ground :: struct {
   east: Vector2;
 }
 
-// The last valid axes, kept for frames where the ground can't be seen from above.
-compass_ground: Compass_Ground = .{north = .{0.7071, 0.7071}, east = .{0.7071, -0.7071}};
-
-// Smallest on-screen area of a 1 by 1 ground square (1 when looking straight down).
-// Below it the camera looks almost along the ground, or from below, and the rose
-// would flatten into a line or be drawn mirrored.
-COMPASS_MIN_GROUND_AREA :: 0.05;
+COMPASS_MIN_PITCH :: 20.0 * DEGREES;
 
 compass_ground_axes :: (view: Matrix4) -> Compass_Ground {
-  north := view * Vector4.{COMPASS_WORLD_NORTH.x, COMPASS_WORLD_NORTH.y, COMPASS_WORLD_NORTH.z, 0};
-  east  := view * Vector4.{COMPASS_WORLD_EAST.x, COMPASS_WORLD_EAST.y, COMPASS_WORLD_EAST.z, 0};
-  ground := Compass_Ground.{north = .{north.x, north.y}, east = .{east.x, east.y}};
+  forward := Vector3.{-view._31, -view._32, -view._33};
 
-  area := ground.east.x * ground.north.y - ground.east.y * ground.north.x;
-  if area < COMPASS_MIN_GROUND_AREA return compass_ground;
+  heading := atan2(forward.y, forward.x);
+  pitch := max(asin(clamp(-forward.z, -1.0, 1.0)), COMPASS_MIN_PITCH);
 
-  compass_ground = ground;
-  return ground;
+  look := Vector3.{cos(pitch) * cos(heading), cos(pitch) * sin(heading), -sin(pitch)};
+  right := unit_vector(cross(look, WORLD_UP));
+  up := cross(right, look);
+
+  return .{
+    north = .{dot(COMPASS_WORLD_NORTH, right), dot(COMPASS_WORLD_NORTH, up)},
+    east = .{dot(COMPASS_WORLD_EAST, right), dot(COMPASS_WORLD_EAST, up)},
+  };
 }
 
 // Screen offset in pixels (y up) of the ground point `distance` pixels from the

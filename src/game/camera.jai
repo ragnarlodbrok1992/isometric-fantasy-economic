@@ -22,7 +22,30 @@ Camera :: struct {
 
 main_camera: Camera;
 
-camera_update :: (c: *Camera, dt: float, cursor_x: float, cursor_y: float, screen_w: float, screen_h: float) {
+Camera_Mode :: enum u8 {
+  ISOMETRIC;
+  FREE;
+}
+
+camera_mode: Camera_Mode = .ISOMETRIC;
+
+Free_Camera :: struct {
+  position: Vector3;
+  yaw: float = 45.0 * DEGREES;
+  pitch: float = ISO_PITCH_DIMETRIC;
+  move_speed: float = 20.0;
+
+  look_sensitivity: float = 0.0025;
+  max_pitch: float = 89.0 * DEGREES;
+
+  fov: float = 60.0 * DEGREES;
+  near: float = 0.1;
+  far: float = 1000.0;
+}
+
+free_camera: Free_Camera;
+
+isometric_camera_update :: (c: *Camera, dt: float, cursor_x: float, cursor_y: float, screen_w: float, screen_h: float) {
   forward := Vector3.{cos(c.yaw), sin(c.yaw), 0};
   right := Vector3.{sin(c.yaw), -cos(c.yaw), 0};
 
@@ -90,6 +113,89 @@ camera_screen_to_ground :: (c: Camera, x: float, y: float, screen_w: float, scre
 
  t := -ray_start.z / ray.z;
  return ray_start + ray * t, true;
+}
+
+WORLD_UP :: Vector3.{0, 0, 1};
+
+free_camera_forward :: (c: Free_Camera) -> Vector3 {
+  return .{cos(c.pitch) * cos(c.yaw), cos(c.pitch) * sin(c.yaw), -sin(c.pitch)};
+}
+
+free_camera_right :: (c: Free_Camera) -> Vector3 {
+  return unit_vector(cross(free_camera_forward(c), WORLD_UP));
+}
+
+free_camera_up :: (c: Free_Camera) -> Vector3 {
+  return cross(free_camera_right(c), free_camera_forward(c));
+}
+
+free_camera_view :: (c: Free_Camera) -> Matrix4 {
+  return make_look_at_matrix(c.position, c.position + free_camera_forward(c), WORLD_UP, x_is_forward = false);
+}
+
+free_camera_projection :: (c: Free_Camera, aspect: float) -> Matrix4 {
+  return make_projection_matrix(c.fov, aspect, c.near, c.far, depth_range_01 = true);
+}
+
+free_camera_view_projection :: (c: Free_Camera, aspect: float) -> Matrix4 {
+  return free_camera_projection(c, aspect) * free_camera_view(c);
+}
+
+free_camera_update :: (c: *Free_Camera, dt: float) {
+  if key_down(.MOUSE_BUTTON_LEFT) {
+    c.yaw -= cast(float) Input.mouse_delta_x * c.look_sensitivity;
+    c.pitch += cast(float) Input.mouse_delta_y * c.look_sensitivity;
+    c.pitch = clamp(c.pitch, -c.max_pitch, c.max_pitch);
+  }
+
+  forward := free_camera_forward(c);
+  right := free_camera_right(c);
+  up := free_camera_up(c);
+
+  move: Vector3;
+
+  if key_down(#char "E") || key_down(.ARROW_UP) move += up;
+  if key_down(#char "Q") || key_down(.ARROW_DOWN) move -= up;
+  if key_down(#char "D") || key_down(.ARROW_RIGHT) move += right;
+  if key_down(#char "A") || key_down(.ARROW_LEFT) move -= right;
+  if key_down(#char "W") move += forward;
+  if key_down(#char "S") move -= forward;
+
+  if move.x != 0 || move.y != 0 || move.z != 0 {
+    c.position += normalize(move) * (c.move_speed * dt);
+  }
+}
+
+free_camera_enter :: (c: *Free_Camera, iso: Camera) {
+  c.yaw = iso.yaw;
+  c.pitch = iso.pitch;
+
+  distance := iso.zoom / tan(c.fov * 0.5);
+  c.position = iso.target - free_camera_forward(c) * distance;
+}
+
+camera_handle_mode_switch :: () {
+  for Input.events_this_frame {
+    if it.type != .KEYBOARD || !it.key_pressed || it.repeat continue;
+    if it.key_code != xx #char "C" continue;
+
+    if camera_mode == .ISOMETRIC {
+      free_camera_enter(*free_camera, main_camera);
+      camera_mode = .FREE;
+    } else {
+      camera_mode = .ISOMETRIC;
+    }
+  }
+}
+
+active_view :: () -> Matrix4 {
+  if camera_mode == .FREE return free_camera_view(free_camera);
+  return camera_view(main_camera);
+}
+
+active_view_projection :: (aspect: float) -> Matrix4 {
+  if camera_mode == .FREE return free_camera_view_projection(free_camera, aspect);
+  return camera_view_projection(main_camera, aspect);
 }
 
 #scope_file

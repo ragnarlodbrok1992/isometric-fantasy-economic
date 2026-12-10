@@ -114,26 +114,35 @@ main :: () {
             if it.type == .KEYBOARD && it.key_code == .ESCAPE && it.key_pressed  quit_engine = true;
         }
 
-        // This rendering call could be some kind of fancy function?
-        mouse_x, mouse_y, mouse_ok := Window.get_mouse_pointer_position(WINDOW_HANDLE, false);
-        if !mouse_ok {
-          mouse_x = WINDOW_WIDTH / 2;
-          mouse_y = WINDOW_HEIGHT / 2;
+        camera_handle_mode_switch();
+
+        if camera_mode == .FREE {
+          free_camera_update(*free_camera, dt);
+        } else {
+          mouse_x, mouse_y, mouse_ok := Window.get_mouse_pointer_position(WINDOW_HANDLE, false);
+          if !mouse_ok {
+            mouse_x = WINDOW_WIDTH / 2;
+            mouse_y = WINDOW_HEIGHT / 2;
+          }
+          isometric_camera_update(*main_camera, dt, xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
         }
-        camera_update(*main_camera, dt, xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
 
         if renderer_begin_frame(*renderer, CLEAR_COLOR) {
             defer renderer_end_frame(*renderer);
             defer text_flush(*renderer);
 
             aspect := cast(float) WINDOW_WIDTH / max(WINDOW_HEIGHT, 1);
-            view_projection := camera_view_projection(main_camera, aspect);
+            view_projection := active_view_projection(aspect);
 
             draw_tiles(*renderer, view_projection);
-            draw_compass(*renderer, camera_view(main_camera));
+            draw_compass(*renderer, active_view());
 
             fps_text := tprint("FPS: % (% ms)", FormatFloat.{value = fps.fps, trailing_width = 0}, FormatFloat.{value = fps.ms, trailing_width = 2, zero_removal = .NO});
             draw_text(get_font(.UI), fps_text, 10, 10);
+
+            ui_font := get_font(.UI);
+            mode_text := ifx camera_mode == .FREE then "Camera: Free" else "Camera: Isometric";
+            draw_text(ui_font, mode_text, 10, 10 + cast(float) ui_font.line_height);
         }
     }
 }
