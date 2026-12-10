@@ -57,6 +57,10 @@ def create_hello_world_cube_obj_file(output_path: Path) -> Path:
         filepath=str(file_path),
         export_materials=False,  # no .mtl file next to the .obj
         export_uv=False,         # the cube has no UV map
+        export_normals=False,
+        export_triangulated_mesh=True,
+        forward_axis="Y",
+        up_axis="Z",
     )
     print(f"Exported: {file_path}")
     return file_path
