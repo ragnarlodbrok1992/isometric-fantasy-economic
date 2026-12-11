@@ -93,6 +93,10 @@ main :: () {
     defer destroy_all_gpu_models(*renderer);
 
     add_model_instance(.HELLO_WORLD_CUBE, tile_world_center(.{5, 5}));
+    add_model_instance(.HELLO_WORLD_CUBE, tile_world_center(.{6, 6}));
+    add_model_instance(.HELLO_WORLD_CUBE, tile_world_center(.{10, 5}) + Vector3.{0, 0, -1});
+    add_model_instance(.HELLO_WORLD_CUBE, tile_world_center(.{14, 5}) + Vector3.{0, 0, -3});
+
     defer free_model_instances();
 
     if !compass_init(*renderer) return;

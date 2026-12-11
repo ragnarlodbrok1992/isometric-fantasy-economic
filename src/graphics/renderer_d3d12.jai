@@ -12,6 +12,8 @@ FRAME_COUNT                : u32 : 2;
 MAX_SWAPCHAIN_BUFFER_COUNT :: 3;
 BACKBUFFER_FORMAT          :: DXGI_FORMAT.R8G8B8A8_UNORM;
 RTV_FORMAT                 :: DXGI_FORMAT.R8G8B8A8_UNORM_SRGB;
+DSV_FORMAT                 :: DXGI_FORMAT.D32_FLOAT;
+DEPTH_CLEAR_VALUE          :: 1.0;
 MAX_SRV_DESCRIPTORS        : u32 : 64;
 
 Renderer_Config :: struct {
@@ -96,6 +98,8 @@ Renderer :: struct {
     present_fence:       *ID3D12Fence;
     present_event:       HANDLE;
     present_counter:     u64;
+    dsv_heap:            *ID3D12DescriptorHeap;
+    depth_buffer:        *ID3D12Resource;
 
     // Command encoding
     command_allocators: [FRAME_COUNT] *ID3D12CommandAllocator;
@@ -157,6 +161,7 @@ renderer_resize :: (r: *Renderer, width: u32, height: u32) {
 
     queue_wait_idle(r);
     release_backbuffers(r);
+    release_depth_buffer(r);
 
     hr := IDXGISwapChain_ResizeBuffers(xx r.swapchain, 0, width, height, .UNKNOWN, 0);
     #if DEBUG assert(hr == S_OK, "swapchain.ResizeBuffers failed.");
@@ -164,6 +169,11 @@ renderer_resize :: (r: *Renderer, width: u32, height: u32) {
     if !create_backbuffer_views(r) {
         #if ASSERT_ON_FAIL assert(false, "create_backbuffer_views failed after resize.");
     }
+
+    if !create_depth_buffer(r) {
+      #if ASSERT_ON_FAIL assert(false, "create_depth_buffer failed after resize.");
+    }
+
     r.active_buffer_index = IDXGISwapChain3_GetCurrentBackBufferIndex(r.swapchain);
     log("Renderer resized to %x%", width, height);
 }
@@ -206,9 +216,12 @@ renderer_begin_frame :: (r: *Renderer, clear_color: [4] float) -> bool {
     transition_backbuffer(r, .PRESENT, .RENDER_TARGET);
 
     rtv_handle := current_rtv_handle(r);
-    ID3D12GraphicsCommandList_OMSetRenderTargets(r.cmd, 1, *rtv_handle, .FALSE, null);
+    dsv_handle := ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(r.dsv_heap);
+    ID3D12GraphicsCommandList_OMSetRenderTargets(r.cmd, 1, *rtv_handle, .FALSE, *dsv_handle);
     color := clear_color;
     ID3D12GraphicsCommandList_ClearRenderTargetView(r.cmd, rtv_handle, *color, 0, null);
+    ID3D12GraphicsCommandList_ClearDepthStencilView(r.cmd, dsv_handle, .DEPTH, DEPTH_CLEAR_VALUE, 0, 0, null);
+
     return true;
 }
 
@@ -231,9 +244,9 @@ renderer_end_frame :: (r: *Renderer) {
 // Part 3: resources and draw calls (used by rendering.jai, API-neutral signatures)
 // ---------------------------------------------------------------------------
 
-renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32 = 0, blend := Blend_Mode.OPAQUE, uses_texture := false) -> Pipeline, bool {
+renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32 = 0, blend := Blend_Mode.OPAQUE, uses_texture := false, depth_test := false) -> Pipeline, bool {
     p: Pipeline;
-    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, blend, *p) {
+    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, blend, depth_test, *p) {
         release_pipeline(*p);
         return .{}, false;
     }
@@ -531,6 +544,42 @@ release_backbuffers :: (r: *Renderer) {
     }
 }
 
+create_depth_buffer :: (r: *Renderer) -> bool {
+  heap_props: D3D12_HEAP_PROPERTIES;
+  heap_props.Type = .DEFAULT;
+
+  desc: D3D12_RESOURCE_DESC;
+  desc.Dimension = .TEXTURE2D;
+  desc.Width = r.width;
+  desc.Height = r.height;
+  desc.DepthOrArraySize = 1;
+  desc.MipLevels = 1;
+  desc.Format = DSV_FORMAT;
+  desc.SampleDesc.Count = 1;
+  desc.Layout = .UNKNOWN;
+  desc.Flags = .ALLOW_DEPTH_STENCIL;
+
+  clear_value: D3D12_CLEAR_VALUE;
+  clear_value.Format = DSV_FORMAT;
+  clear_value.DepthStencil.Depth = DEPTH_CLEAR_VALUE;
+
+  if ID3D12Device_CreateCommittedResource(r.device, *heap_props, .NONE, *desc, .DEPTH_WRITE, *clear_value, *uid(ID3D12Resource_UUID), xx *r.depth_buffer) != S_OK {
+    #if ASSERT_ON_FAIL assert(false, "device.CreateCommittedResource (depth buffer) failed.");
+    return false;
+  }
+
+  dsv_desc: D3D12_DEPTH_STENCIL_VIEW_DESC;
+  dsv_desc.Format = DSV_FORMAT;
+  dsv_desc.ViewDimension = .TEXTURE2D;
+  dsv_handle := ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(r.dsv_heap);
+  ID3D12Device_CreateDepthStencilView(r.device, r.depth_buffer, *dsv_desc, dsv_handle);
+  return true;
+}
+
+release_depth_buffer :: (r: *Renderer) {
+  if r.depth_buffer { IUnknown_Release(r.depth_buffer); r.depth_buffer = null; }
+}
+
 init_render_context :: (r: *Renderer) -> bool {
     log("init_render_context...");
     r.buffer_count = ifx r.config.vsync then cast(u32) 2 else 3;
@@ -561,10 +610,22 @@ init_render_context :: (r: *Renderer) -> bool {
     }
     r.rtv_heap_inc_size = ID3D12Device_GetDescriptorHandleIncrementSize(r.device, .RTV);
 
+    dsv_heap_desc: D3D12_DESCRIPTOR_HEAP_DESC;
+    dsv_heap_desc.NumDescriptors = 1;
+    dsv_heap_desc.Type = .DSV;
+    dsv_heap_desc.Flags = .NONE;
+    
+    if ID3D12Device_CreateDescriptorHeap(r.device, *dsv_heap_desc, *uid(ID3D12DescriptorHeap_UUID), xx *r.dsv_heap) != S_OK {
+      #if ASSERT_ON_FAIL assert(false, "device.CreateDescriptorHeap (DSV) failed.");
+      return false;
+    }
+
     if !create_backbuffer_views(r) {
         #if ASSERT_ON_FAIL assert(false, "swapchain.GetBuffer failed.");
         return false;
     }
+    if !create_depth_buffer(r) return false;
+
     r.active_buffer_index = IDXGISwapChain3_GetCurrentBackBufferIndex(r.swapchain);
 
     if ID3D12Device_CreateFence(r.device, 0, .NONE, *uid(ID3D12Fence_UUID), xx *r.present_fence) != S_OK {
@@ -582,7 +643,7 @@ init_render_context :: (r: *Renderer) -> bool {
     return true;
 }
 
-create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32, uses_texture: bool, blend: Blend_Mode, p: *Pipeline) -> bool {
+create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32, uses_texture: bool, blend: Blend_Mode, depth_test: bool, p: *Pipeline) -> bool {
     log("create_pipeline...");
     // A root signature holds at most 64 32-bit values in total.
     #if ASSERT_ON_FAIL assert(root_constant_count <= 64, "create_pipeline: too many root constants (%).", root_constant_count);
@@ -732,11 +793,18 @@ create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attri
     de.SampleDesc.Count = 1;
     de.SampleMask       = 0xffff_ffff;
 
-    de.DepthStencilState.DepthEnable   = .FALSE;
     de.DepthStencilState.StencilEnable = .FALSE;
+    if depth_test {
+      de.DepthStencilState.DepthEnable = .TRUE;
+      de.DepthStencilState.DepthWriteMask = .ALL;
+      de.DepthStencilState.DepthFunc = .LESS;
+    } else {
+      de.DepthStencilState.DepthEnable = .FALSE;
+    }
 
     de.NumRenderTargets = 1;
-    de.RTVFormats[0]    = RTV_FORMAT;
+    de.RTVFormats[0] = RTV_FORMAT;
+    de.DSVFormat = DSV_FORMAT;
 
     if ID3D12Device_CreateGraphicsPipelineState(r.device, *de, *uid(ID3D12PipelineState_UUID), xx *p.pso) != S_OK {
         #if ASSERT_ON_FAIL assert(false, "device.CreateGraphicsPipelineState failed.");
@@ -821,6 +889,8 @@ deinit_device :: (r: *Renderer) {
 deinit_render_context :: (r: *Renderer) {
     log("deinit_render_context");
     release_backbuffers(r);
+    release_depth_buffer(r);
+    if r.dsv_heap      { IUnknown_Release(r.dsv_heap);      r.dsv_heap      = null; }
     if r.rtv_heap      { IUnknown_Release(r.rtv_heap);      r.rtv_heap      = null; }
     if r.swapchain     { IUnknown_Release(r.swapchain);     r.swapchain     = null; }
     if r.present_fence { IUnknown_Release(r.present_fence); r.present_fence = null; }

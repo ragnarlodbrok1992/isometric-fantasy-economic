@@ -1,6 +1,6 @@
 // Models
 models := Model.[
-  .{id = .HELLO_WORLD_CUBE, file = "models/hello_world_cube.obj"},
+  .{id = .HELLO_WORLD_CUBE, file = "models/hello_world_cube.obj", scale = 0.5},
 ];
 
 Model_Id :: enum {
@@ -17,6 +17,7 @@ Model_Id :: enum {
 Model :: struct {
   id: Model_Id;
   file: string;
+  scale: float = 1.0;
   vertices: [..] Vertex_World;
   gpu: Vertex_Buffer;
 }
@@ -124,7 +125,7 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
           log_error("load_model_from_obj: \"%\" line %: bad vertex position.", file, line_number);
           return false;
         }
-        p[it] = value;
+        p[it] = value * model.scale;
       }
 
       array_add(*positions, p);

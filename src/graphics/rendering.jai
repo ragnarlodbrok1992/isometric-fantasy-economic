@@ -46,9 +46,9 @@ rendering_init :: (r: *Renderer) -> bool {
     ok: bool;
     ndc_pipeline, ok = renderer_create_pipeline(r, NDC_SHADER_HLSL, VERTEX_NDC_LAYOUT);
     if !ok return false;
-    world_pipeline, ok = renderer_create_pipeline(r, WORLD_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16);
+    world_pipeline, ok = renderer_create_pipeline(r, WORLD_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, depth_test = true);
     if !ok return false;
-    world_texture_pipeline, ok = renderer_create_pipeline(r, WORLD_TEXTURE_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, uses_texture = true);
+    world_texture_pipeline, ok = renderer_create_pipeline(r, WORLD_TEXTURE_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, uses_texture = true, depth_test = true);
     if !ok return false;
     text_pipeline, ok = renderer_create_pipeline(r, TEXT_SHADER_HLSL, VERTEX_TEXT_LAYOUT, root_constant_count = 2, uses_texture = true, blend = .ALPHA);
     if !ok return false;
