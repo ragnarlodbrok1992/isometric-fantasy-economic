@@ -15,6 +15,7 @@ Input  :: #import "Input";
 
 #load "game/assets/textures.jai";
 #load "game/assets/fonts.jai";
+#load "game/assets/models.jai";
 
 WINDOW_TITLE :: "Isometric Fantasy Economic";
 
@@ -85,6 +86,15 @@ main :: () {
     if !create_tile_meshes(*renderer) return;
     defer destroy_tile_meshes(*renderer);
 
+    if !load_all_models() return;
+    defer free_all_models();
+
+    if !upload_all_models(*renderer) return;
+    defer destroy_all_gpu_models(*renderer);
+
+    add_model_instance(.HELLO_WORLD_CUBE, tile_world_center(.{5, 5}));
+    defer free_model_instances();
+
     if !compass_init(*renderer) return;
     defer compass_shutdown(*renderer);
 
@@ -137,6 +147,7 @@ main :: () {
             view_projection := active_view_projection(aspect);
 
             draw_tiles(*renderer, view_projection);
+            draw_model_instances(*renderer, view_projection);
             draw_compass(*renderer, active_view());
 
             fps_text := tprint("FPS: % (% ms)", FormatFloat.{value = fps.fps, trailing_width = 0}, FormatFloat.{value = fps.ms, trailing_width = 2, zero_removal = .NO});
