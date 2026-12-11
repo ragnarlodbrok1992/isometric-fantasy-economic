@@ -66,6 +66,13 @@ ui_open_main_window :: (screen_width: float, screen_height: float) {
 
 // Mouse position in client pixels, y down. Call once per frame, before the camera.
 ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height: float) {
+  if screen_width <= 0 || screen_height <= 0 {
+    ui_has_mouse = false;
+    return;
+  }
+
+  ui_follow_screen_resize(screen_width, screen_height);
+
   left := Input.input_button_states[Input.Key_Code.MOUSE_BUTTON_LEFT];
   pressed := (left & .START) != 0;
   held := (left & .DOWN) != 0;
@@ -134,6 +141,23 @@ Ui_Button :: enum u8 {
 ui_action: Ui_Action;
 ui_grab: Vector2;
 ui_world_has_mouse: bool;
+ui_screen: Vector2;
+
+ui_follow_screen_resize :: (screen_width: float, screen_height: float) {
+  if ui_screen.x > 0 && ui_screen.y > 0 && (screen_width != ui_screen.x || screen_height != ui_screen.y) {
+    scale_x := screen_width / ui_screen.x;
+    scale_y := screen_height / ui_screen.y;
+
+    for * ui_windows {
+      it.x *= scale_x;
+      it.width *= scale_x;
+      it.y *= scale_y;
+      it.height *= scale_y;
+    }
+  }
+
+  ui_screen = .{screen_width, screen_height};
+}
 
 // Index of the front-most window under the point, or -1.
 ui_window_at :: (x: float, y: float) -> int {

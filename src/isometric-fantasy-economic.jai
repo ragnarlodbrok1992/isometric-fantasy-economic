@@ -169,7 +169,9 @@ main :: () {
 
             ui_font := get_font(.UI);
             mode_text := ifx camera_mode == .FREE then "Camera: Free" else "Camera: Isometric";
+            ui_main_window_text := "Press F11 to bring out main UI window (DEBUG MODE).";
             draw_text(ui_font, mode_text, 10, 10 + cast(float) ui_font.line_height);
+            draw_text(ui_font, ui_main_window_text, 10, 10 + 2 * cast(float) ui_font.line_height);
         }
     }
 }
