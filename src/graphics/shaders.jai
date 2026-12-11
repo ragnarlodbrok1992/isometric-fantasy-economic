@@ -28,6 +28,40 @@ float4 PSMain(PSInput input) : SV_TARGET
 }
 DONE;
 
+NDC_ALPHA_SHADER_HLSL :: #string DONE
+cbuffer Draw : register(b0)
+{
+  float alpha;
+};
+
+struct VSInput
+{
+  float2 position : POSITION;
+  float3 color : COLOR;
+};
+
+struct PSInput
+{
+  float4 position : SV_POSITION;
+  float4 color : COLOR;
+};
+
+PSInput VSMain(VSInput input)
+{
+  PSInput result;
+  result.position = float4(input.position, 0.0, 1.0);
+  result.color = float4(input.color, alpha);
+
+  return result;
+}
+
+float4 PSMain(PSInput input) : SV_TARGET
+{
+  return input.color;
+}
+
+DONE;
+
 // Positions in world space, moved onto the screen by the camera's view-projection
 // matrix, and a color per vertex. The matrix arrives as 16 root constants at
 // register b0 (see create_pipeline and renderer_draw).

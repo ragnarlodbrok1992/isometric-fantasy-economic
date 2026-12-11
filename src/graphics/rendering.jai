@@ -46,6 +46,8 @@ rendering_init :: (r: *Renderer) -> bool {
     ok: bool;
     ndc_pipeline, ok = renderer_create_pipeline(r, NDC_SHADER_HLSL, VERTEX_NDC_LAYOUT);
     if !ok return false;
+    ndc_alpha_pipeline, ok = renderer_create_pipeline(r, NDC_ALPHA_SHADER_HLSL, VERTEX_NDC_LAYOUT, root_constant_count = 1, blend = .ALPHA);
+    if !ok return false;
     world_pipeline, ok = renderer_create_pipeline(r, WORLD_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, depth_test = true);
     if !ok return false;
     world_texture_pipeline, ok = renderer_create_pipeline(r, WORLD_TEXTURE_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, uses_texture = true, depth_test = true);
@@ -66,6 +68,7 @@ rendering_shutdown :: (r: *Renderer) {
   renderer_destroy_pipeline(r, *text_pipeline);
   renderer_destroy_pipeline(r, *world_texture_pipeline);
   renderer_destroy_pipeline(r, *world_pipeline);
+  renderer_destroy_pipeline(r, *ndc_alpha_pipeline);
   renderer_destroy_pipeline(r, *ndc_pipeline);
 }
 
@@ -76,6 +79,10 @@ create_ndc_mesh :: (r: *Renderer, vertices: [] Vertex_NDC) -> Vertex_Buffer, boo
 
 draw_ndc_mesh :: (r: *Renderer, vb: Vertex_Buffer) {
   renderer_draw(r, ndc_pipeline, vb);
+}
+
+draw_ndc_mesh_alpha :: (r: *Renderer, vb: Vertex_Buffer, alpha: float) {
+  renderer_draw(r, ndc_alpha_pipeline, vb, .[alpha]);
 }
 
 create_world_mesh :: (r: *Renderer, vertices: [] Vertex_World) -> Vertex_Buffer, bool {
@@ -157,6 +164,7 @@ text_flush :: (r: *Renderer) {
 #scope_file
 
 ndc_pipeline: Pipeline;
+ndc_alpha_pipeline: Pipeline;
 world_pipeline: Pipeline;
 world_texture_pipeline: Pipeline;
 text_pipeline: Pipeline;

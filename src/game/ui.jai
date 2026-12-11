@@ -7,6 +7,8 @@ UI_COLOR_BUTTON_OUTLINE :: float.[1,     0.788, 0.054];
 UI_COLOR_CLOSE          :: float.[0.900, 0.200, 0.150];
 UI_COLOR_RESIZE         :: float.[0.784, 0.749, 0.905];
 
+UI_ALPHA :: 0.9;
+
 UI_BORDER :: 5.0;
 UI_BUTTON_MARGIN :: 1.0;
 UI_BUTTON_SIZE :: 12.0;
@@ -21,7 +23,7 @@ UI_MAIN_WINDOW_HEIGHT :: 600.0;
 
 UI_MAX_WINDOWS :: 32;
 UI_NUM_OF_WINDOWS_BUTTONS :: #run enum_names(Ui_Button).count;
-UI_QUADS_PER_WINDOW :: 4 + UI_NUM_OF_WINDOWS_BUTTONS * 2;
+UI_QUADS_PER_WINDOW :: 4 + 5 + UI_NUM_OF_WINDOWS_BUTTONS * 5;
 UI_VERTEX_COUNT :: UI_MAX_WINDOWS * UI_QUADS_PER_WINDOW * 6;
 
 Ui_Window :: struct {
@@ -55,6 +57,11 @@ ui_open_main_window :: (screen_width: float, screen_height: float) {
   for ui_windows if it.is_main return;
   if ui_windows.count >= UI_MAX_WINDOWS return;
 
+  if ui_main_window_closed_valid {
+    array_add(*ui_windows, ui_main_window_closed);
+    return;
+  }
+
   w: Ui_Window;
   w.is_main = true;
   w.width  = max(min(UI_MAIN_WINDOW_WIDTH,  screen_width  - UI_MAIN_WINDOW_X), UI_WINDOW_MIN_SIZE);
@@ -80,7 +87,7 @@ ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height
   if !held {
     if ui_action == .CLOSE {
       w := ui_windows[ui_windows.count - 1];
-      if ui_point_on_button(w, .CLOSE, mouse_x, mouse_y) ui_windows.count -= 1;
+      if ui_point_on_button(w, .CLOSE, mouse_x, mouse_y) ui_close_top_window();
     }
     ui_action = .NONE;
     ui_world_has_mouse = false;
@@ -118,7 +125,7 @@ draw_ui :: (r: *Renderer) {
   for ui_windows ui_add_window(it, screen);
 
   vb := renderer_write_dynamic_vertices(r, *ui_buffer, ui_vertices.data, cast(u32) ui_vertices.count);
-  draw_ndc_mesh(r, vb);
+  draw_ndc_mesh_alpha(r, vb, UI_ALPHA);
 }
 
 #scope_file
@@ -143,20 +150,35 @@ ui_grab: Vector2;
 ui_world_has_mouse: bool;
 ui_screen: Vector2;
 
+ui_main_window_closed: Ui_Window;
+ui_main_window_closed_valid: bool;
+
+ui_close_top_window :: () {
+  w := ui_windows[ui_windows.count - 1];
+  if w.is_main {
+    ui_main_window_closed = w;
+    ui_main_window_closed_valid = true;
+  }
+  ui_windows.count -= 1;
+}
+
 ui_follow_screen_resize :: (screen_width: float, screen_height: float) {
   if ui_screen.x > 0 && ui_screen.y > 0 && (screen_width != ui_screen.x || screen_height != ui_screen.y) {
     scale_x := screen_width / ui_screen.x;
     scale_y := screen_height / ui_screen.y;
 
-    for * ui_windows {
-      it.x *= scale_x;
-      it.width *= scale_x;
-      it.y *= scale_y;
-      it.height *= scale_y;
-    }
-  }
+    for * ui_windows ui_scale_window(it, scale_x, scale_y);
 
+    if ui_main_window_closed_valid ui_scale_window(*ui_main_window_closed, scale_x, scale_y);
+  }
   ui_screen = .{screen_width, screen_height};
+}
+
+ui_scale_window :: (w: *Ui_Window, scale_x: float, scale_y: float) {
+  w.x *= scale_x;
+  w.width *= scale_x;
+  w.y *= scale_y;
+  w.height *= scale_y;
 }
 
 // Index of the front-most window under the point, or -1.
@@ -214,10 +236,25 @@ ui_point_in_rect :: (px: float, py: float, x: float, y: float, width: float, hei
 }
 
 ui_add_window :: (w: Ui_Window, screen: Vector2) {
-  ui_add_rect(screen, w.x, w.y, w.width, w.height, UI_COLOR_BORDER_LIT);
-  ui_add_rect(screen, w.x + w.width - UI_BORDER, w.y, UI_BORDER, w.height, UI_COLOR_BORDER_SHADE);
-  ui_add_rect(screen, w.x, w.y + w.height - UI_BORDER, w.width, UI_BORDER, UI_COLOR_BORDER_SHADE);
-  ui_add_rect(screen, w.x + UI_BORDER, w.y + UI_BORDER, w.width - 2 * UI_BORDER, w.height - 2 * UI_BORDER, UI_COLOR_BODY);
+  B :: UI_BORDER;
+  M :: UI_BUTTON_MARGIN;
+  S :: UI_BUTTON_SIZE;
+
+  ui_add_rect(screen, w.x, w.y, w.width - B, B, UI_COLOR_BORDER_LIT);
+  ui_add_rect(screen, w.x, w.y + B, B, w.height - 2 * B, UI_COLOR_BORDER_LIT);
+  ui_add_rect(screen, w.x + w.width - B, w.y, B, w.height, UI_COLOR_BORDER_SHADE);
+  ui_add_rect(screen, w.x, w.y + w.height - B, w.width - B, B, UI_COLOR_BORDER_SHADE);
+
+  inner_x := w.x + B;
+  inner_y := w.y + B;
+  inner_height := w.height - 2 * B;
+  column_x := w.x + w.width - B - M - S;
+
+  ui_add_rect(screen, inner_x, inner_y, column_x - inner_x, inner_height, UI_COLOR_BODY);
+  ui_add_rect(screen, column_x, inner_y, S + M, M, UI_COLOR_BODY);
+  ui_add_rect(screen, column_x, inner_y + inner_height - M, S + M, M, UI_COLOR_BODY);
+  ui_add_rect(screen, column_x + S, inner_y + M, M, inner_height - 2 * M, UI_COLOR_BODY);
+  ui_add_rect(screen, column_x, inner_y + M + S, S, inner_height - 2 * M - 2 * S, UI_COLOR_BODY);
 
   ui_add_button(screen, w, .CLOSE,  UI_COLOR_CLOSE);
   ui_add_button(screen, w, .RESIZE, UI_COLOR_RESIZE);
@@ -225,9 +262,14 @@ ui_add_window :: (w: Ui_Window, screen: Vector2) {
 
 ui_add_button :: (screen: Vector2, w: Ui_Window, button: Ui_Button, color: [3] float) {
   x, y := ui_button_position(w, button);
-  ui_add_rect(screen, x, y, UI_BUTTON_SIZE, UI_BUTTON_SIZE, UI_COLOR_BUTTON_OUTLINE);
-  fill := UI_BUTTON_SIZE - 2 * UI_BUTTON_OUTLINE;
-  ui_add_rect(screen, x + UI_BUTTON_OUTLINE, y + UI_BUTTON_OUTLINE, fill, fill, color);
+  O :: UI_BUTTON_OUTLINE;
+  S :: UI_BUTTON_SIZE;
+
+  ui_add_rect(screen, x, y, S, O, UI_COLOR_BUTTON_OUTLINE);
+  ui_add_rect(screen, x, y + S - O, S, O, UI_COLOR_BUTTON_OUTLINE);
+  ui_add_rect(screen, x, y + O, O, S - 2 * O, UI_COLOR_BUTTON_OUTLINE);
+  ui_add_rect(screen, x + S - O, y + O, O, S - 2 * O, UI_COLOR_BUTTON_OUTLINE);
+  ui_add_rect(screen, x + O, y + O, S - 2 * O, S - 2 * O, color);
 }
 
 ui_add_rect :: (screen: Vector2, x: float, y: float, width: float, height: float, color: [3] float) {
