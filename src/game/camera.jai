@@ -45,7 +45,7 @@ Free_Camera :: struct {
 
 free_camera: Free_Camera;
 
-isometric_camera_update :: (c: *Camera, dt: float, cursor_x: float, cursor_y: float, screen_w: float, screen_h: float) {
+isometric_camera_update :: (c: *Camera, dt: float, cursor_x: float, cursor_y: float, screen_w: float, screen_h: float, use_mouse: bool) {
   forward := Vector3.{cos(c.yaw), sin(c.yaw), 0};
   right := Vector3.{sin(c.yaw), -cos(c.yaw), 0};
 
@@ -59,7 +59,7 @@ isometric_camera_update :: (c: *Camera, dt: float, cursor_x: float, cursor_y: fl
     c.target += normalize(move) * (c.pan_speed * 2 * c.zoom * dt);
   }
 
-  if Input.mouse_delta_z != 0 {
+  if use_mouse && Input.mouse_delta_z != 0 {
     notches := cast(float) Input.mouse_delta_z / WHEEL_NOTCH;
     old_zoom := c.zoom;
     new_zoom := clamp(old_zoom * cast(float) pow(0.9, notches), c.zoom_min, c.zoom_max);
@@ -141,8 +141,8 @@ free_camera_view_projection :: (c: Free_Camera, aspect: float) -> Matrix4 {
   return free_camera_projection(c, aspect) * free_camera_view(c);
 }
 
-free_camera_update :: (c: *Free_Camera, dt: float) {
-  if key_down(.MOUSE_BUTTON_LEFT) {
+free_camera_update :: (c: *Free_Camera, dt: float, use_mouse: bool) {
+  if use_mouse && key_down(.MOUSE_BUTTON_LEFT) {
     c.yaw -= cast(float) Input.mouse_delta_x * c.look_sensitivity;
     c.pitch += cast(float) Input.mouse_delta_y * c.look_sensitivity;
     c.pitch = clamp(c.pitch, -c.max_pitch, c.max_pitch);

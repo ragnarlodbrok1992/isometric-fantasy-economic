@@ -12,6 +12,7 @@ Input  :: #import "Input";
 #load "game/camera.jai";
 #load "game/tiles.jai";
 #load "game/hud.jai";
+#load "game/ui.jai";
 
 #load "game/assets/textures.jai";
 #load "game/assets/fonts.jai";
@@ -102,6 +103,9 @@ main :: () {
     if !compass_init(*renderer) return;
     defer compass_shutdown(*renderer);
 
+    if !ui_init(*renderer) return;
+    defer ui_shutdown(*renderer);
+
     // Running the engine
     init_ok = true;
     last_time := seconds_since_init();
@@ -128,19 +132,24 @@ main :: () {
         for Input.events_this_frame {
             if it.type == .QUIT then quit_engine = true;
             if it.type == .KEYBOARD && it.key_code == .ESCAPE && it.key_pressed  quit_engine = true;
+            if it.type == .KEYBOARD && it.key_code == .F1 && it.key_pressed && !it.repeat ui_open_main_window(xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
         }
+
+        mouse_x, mouse_y, mouse_ok := Window.get_mouse_pointer_position(WINDOW_HANDLE, false);
+        if !mouse_ok {
+          mouse_x = WINDOW_WIDTH / 2;
+          mouse_y = WINDOW_HEIGHT / 2;
+        }
+
+        ui_update(xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
+        camera_uses_mouse := !ui_has_mouse;
 
         camera_handle_mode_switch();
 
         if camera_mode == .FREE {
-          free_camera_update(*free_camera, dt);
+          free_camera_update(*free_camera, dt, camera_uses_mouse);
         } else {
-          mouse_x, mouse_y, mouse_ok := Window.get_mouse_pointer_position(WINDOW_HANDLE, false);
-          if !mouse_ok {
-            mouse_x = WINDOW_WIDTH / 2;
-            mouse_y = WINDOW_HEIGHT / 2;
-          }
-          isometric_camera_update(*main_camera, dt, xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
+          isometric_camera_update(*main_camera, dt, xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT, camera_uses_mouse);
         }
 
         if renderer_begin_frame(*renderer, CLEAR_COLOR) {
@@ -153,6 +162,7 @@ main :: () {
             draw_tiles(*renderer, view_projection);
             draw_model_instances(*renderer, view_projection);
             draw_compass(*renderer, active_view());
+            draw_ui(*renderer);
 
             fps_text := tprint("FPS: % (% ms)", FormatFloat.{value = fps.fps, trailing_width = 0}, FormatFloat.{value = fps.ms, trailing_width = 2, zero_removal = .NO});
             draw_text(get_font(.UI), fps_text, 10, 10);
