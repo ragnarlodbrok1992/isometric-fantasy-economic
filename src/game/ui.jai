@@ -1,24 +1,29 @@
 // Debug-development UI
+//
+// Windows and their window buttons. A window button sits in the window's frame
+// (close, resize) and acts on the window itself. Regular buttons, placed inside
+// a window's body, are a separate type and don't share this code.
 
 UI_COLOR_BORDER_LIT     :: float.[1.0,   0.949, 0];
 UI_COLOR_BORDER_SHADE   :: float.[0.709, 0.901, 0.113];
 UI_COLOR_BODY           :: float.[0.133, 0.694, 0.309];
-UI_COLOR_BUTTON_OUTLINE :: float.[1,     0.788, 0.054];
-UI_COLOR_CLOSE          :: float.[0.900, 0.200, 0.150];
-UI_COLOR_RESIZE         :: float.[0.784, 0.749, 0.905];
-UI_COLOR_BUTTON_OUTLINE_HOT :: float.[1, 1, 1];
 
-UI_BUTTON_HOVER_LIGHTEN   :: 0.35;
-UI_BUTTON_PRESSED_LIGHTEN :: 0.6;
+UI_COLOR_WINDOW_BUTTON_OUTLINE     :: float.[1,     0.788, 0.054];
+UI_COLOR_WINDOW_BUTTON_OUTLINE_HOT :: float.[1, 1, 1];
+UI_COLOR_WINDOW_BUTTON_CLOSE       :: float.[0.900, 0.200, 0.150];
+UI_COLOR_WINDOW_BUTTON_RESIZE      :: float.[0.784, 0.749, 0.905];
+
+UI_WINDOW_BUTTON_HOVER_LIGHTEN   :: 0.35;
+UI_WINDOW_BUTTON_PRESSED_LIGHTEN :: 0.6;
 
 UI_ALPHA :: 0.9;
 
 UI_BORDER :: 5.0;
-UI_BUTTON_MARGIN :: 1.0;
-UI_BUTTON_SIZE :: 12.0;
-UI_BUTTON_OUTLINE :: 1.0;
+UI_WINDOW_BUTTON_MARGIN  :: 1.0;
+UI_WINDOW_BUTTON_SIZE    :: 12.0;
+UI_WINDOW_BUTTON_OUTLINE :: 1.0;
 
-UI_WINDOW_MIN_SIZE :: 2 * (UI_BORDER + UI_BUTTON_MARGIN + UI_BUTTON_SIZE);
+UI_WINDOW_MIN_SIZE :: 2 * (UI_BORDER + UI_WINDOW_BUTTON_MARGIN + UI_WINDOW_BUTTON_SIZE);
 
 UI_MAIN_WINDOW_X :: 40.0;
 UI_MAIN_WINDOW_Y :: 60.0;
@@ -26,8 +31,8 @@ UI_MAIN_WINDOW_WIDTH :: 300.0;
 UI_MAIN_WINDOW_HEIGHT :: 600.0;
 
 UI_MAX_WINDOWS :: 32;
-UI_NUM_OF_WINDOWS_BUTTONS :: #run enum_names(Ui_Button).count;
-UI_QUADS_PER_WINDOW :: 4 + 5 + UI_NUM_OF_WINDOWS_BUTTONS * 5;
+UI_NUM_OF_WINDOW_BUTTONS :: #run enum_names(Ui_Window_Button).count;
+UI_QUADS_PER_WINDOW :: 4 + 5 + UI_NUM_OF_WINDOW_BUTTONS * 5;
 UI_VERTEX_COUNT :: UI_MAX_WINDOWS * UI_QUADS_PER_WINDOW * 6;
 
 Ui_Window :: struct {
@@ -89,11 +94,8 @@ ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height
   held := (left & .DOWN) != 0;
 
   if !held {
-    if ui_action == .CLOSE {
-      w := ui_windows[ui_windows.count - 1];
-      if ui_point_on_button(w, .CLOSE, mouse_x, mouse_y) ui_close_top_window();
-    }
-    ui_action = .NONE;
+    if ui_window_action != .NONE ui_release_window_action(mouse_x, mouse_y);
+    ui_window_action = .NONE;
     ui_world_has_mouse = false;
   }
 
@@ -101,15 +103,15 @@ ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height
 
   if pressed {
     if hovered < 0  ui_world_has_mouse = true;
-    else            ui_press(hovered, mouse_x, mouse_y);
+    else            ui_press_window(hovered, mouse_x, mouse_y);
   }
 
-  // The window being dragged or resized was brought to the front by ui_press.
-  if ui_action == .DRAG {
+  // The window being dragged or resized was brought to the front by ui_press_window.
+  if ui_window_action == .DRAG {
     w := *ui_windows[ui_windows.count - 1];
     w.x = mouse_x - ui_grab.x;
     w.y = mouse_y - ui_grab.y;
-  } else if ui_action == .RESIZE {
+  } else if ui_window_action == .RESIZE {
     w := *ui_windows[ui_windows.count - 1];
     w.width  = clamp(mouse_x + ui_grab.x - w.x, UI_WINDOW_MIN_SIZE, max(screen_width  - w.x, UI_WINDOW_MIN_SIZE));
     w.height = clamp(mouse_y + ui_grab.y - w.y, UI_WINDOW_MIN_SIZE, max(screen_height - w.y, UI_WINDOW_MIN_SIZE));
@@ -117,9 +119,9 @@ ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height
 
   for * ui_windows ui_clamp_to_screen(it, screen_width, screen_height);
 
-  ui_update_hot_button(mouse_x, mouse_y);
+  ui_update_hot_window_button(mouse_x, mouse_y);
 
-  ui_has_mouse = ui_action != .NONE || (!ui_world_has_mouse && hovered >= 0);
+  ui_has_mouse = ui_window_action != .NONE || (!ui_world_has_mouse && hovered >= 0);
 }
 
 draw_ui :: (r: *Renderer) {
@@ -139,31 +141,17 @@ draw_ui :: (r: *Renderer) {
 ui_buffer: Dynamic_Vertex_Buffer;
 ui_vertices: [..] Vertex_NDC;
 
-Ui_Action :: enum u8 {
+// What the left mouse button is doing to the top window while it is held.
+Ui_Window_Action :: enum u8 {
   NONE;
-  CLOSE;
-  DRAG;
-  RESIZE;
+  DRAG;    // grabbed by the body or the frame
+  CLOSE;   // pressed the close button; closes on release over it
+  RESIZE;  // dragging the resize button
 }
 
-Ui_Button :: enum u8 {
-  CLOSE;
-  RESIZE;
-}
-
-ui_action: Ui_Action;
+ui_window_action: Ui_Window_Action;
 ui_grab: Vector2;
 ui_world_has_mouse: bool;
-
-Ui_Button_State :: enum u8 {
-  IDLE;
-  HOVER;
-  PRESSED;
-}
-
-ui_hot_window  := -1;   // index into ui_windows, -1 = nothing lit
-ui_hot_button:  Ui_Button;
-ui_hot_pressed: bool;
 ui_screen: Vector2;
 
 ui_main_window_closed: Ui_Window;
@@ -205,20 +193,28 @@ ui_window_at :: (x: float, y: float) -> int {
   return -1;
 }
 
-ui_press :: (index: int, mouse_x: float, mouse_y: float) {
+// Brings the window to the front and starts dragging it, or hands the press
+// to the window button under the mouse.
+ui_press_window :: (index: int, mouse_x: float, mouse_y: float) {
   pressed_window := ui_windows[index];
   array_ordered_remove_by_index(*ui_windows, index);
   array_add(*ui_windows, pressed_window);
-  w := *ui_windows[ui_windows.count - 1];
+  w := ui_windows[ui_windows.count - 1];
 
-  if ui_point_on_button(w, .CLOSE, mouse_x, mouse_y) {
-    ui_action = .CLOSE;
-  } else if ui_point_on_button(w, .RESIZE, mouse_x, mouse_y) {
-    ui_action = .RESIZE;
-    ui_grab = .{w.x + w.width - mouse_x, w.y + w.height - mouse_y};
+  found, button := ui_window_button_at(w, mouse_x, mouse_y);
+  if found {
+    ui_press_window_button(w, button, mouse_x, mouse_y);
   } else {
-    ui_action = .DRAG;
+    ui_window_action = .DRAG;
     ui_grab = .{mouse_x - w.x, mouse_y - w.y};
+  }
+}
+
+// The left mouse button was let go during an action on the top window.
+ui_release_window_action :: (mouse_x: float, mouse_y: float) {
+  w := ui_windows[ui_windows.count - 1];
+  if ui_window_action == .CLOSE && ui_point_on_window_button(w, .CLOSE, mouse_x, mouse_y) {
+    ui_close_top_window();
   }
 }
 
@@ -229,73 +225,8 @@ ui_clamp_to_screen :: (w: *Ui_Window, screen_width: float, screen_height: float)
   w.y = clamp(w.y, 0, max(screen_height - w.height, 0));
 }
 
-ui_button_position :: (w: Ui_Window, button: Ui_Button) -> x: float, y: float {
-  inset := UI_BORDER + UI_BUTTON_MARGIN;
-  top := w.y + inset;
-  right := w.x + w.width - inset - UI_BUTTON_SIZE;
-  bottom := w.y + w.height - inset - UI_BUTTON_SIZE;
-
-  if #complete button == {
-    case .CLOSE;  return right, top;
-    case .RESIZE; return right, bottom;
-  }
-  return 0, 0;
-}
-
-ui_point_on_button :: (w: Ui_Window, button: Ui_Button, x: float, y: float) -> bool {
-  bx, by := ui_button_position(w, button);
-  return ui_point_in_rect(x, y, bx, by, UI_BUTTON_SIZE, UI_BUTTON_SIZE);
-}
-
 ui_point_in_rect :: (px: float, py: float, x: float, y: float, width: float, height: float) -> bool {
   return px >= x && px < x + width && py >= y && py < y + height;
-}
-
-// Which button the cursor lights up this frame, if any.
-ui_update_hot_button :: (mouse_x: float, mouse_y: float) {
-  ui_hot_window  = -1;
-  ui_hot_pressed = false;
-  if ui_windows.count == 0 return;
-
-  top := ui_windows.count - 1;
-
-  if ui_action == .CLOSE {
-    // Stay lit only while releasing would still close the window.
-    if ui_point_on_button(ui_windows[top], .CLOSE, mouse_x, mouse_y) {
-      ui_hot_window  = top;
-      ui_hot_button  = .CLOSE;
-      ui_hot_pressed = true;
-    }
-    return;
-  }
-
-  if ui_action == .RESIZE {
-    ui_hot_window  = top;
-    ui_hot_button  = .RESIZE;
-    ui_hot_pressed = true;
-    return;
-  }
-
-  // No hover while dragging a window or the camera.
-  if ui_action != .NONE || ui_world_has_mouse return;
-
-  index := ui_window_at(mouse_x, mouse_y);
-  if index < 0 return;
-
-  w := ui_windows[index];
-  if ui_point_on_button(w, .CLOSE, mouse_x, mouse_y) {
-    ui_hot_window = index;
-    ui_hot_button = .CLOSE;
-  } else if ui_point_on_button(w, .RESIZE, mouse_x, mouse_y) {
-    ui_hot_window = index;
-    ui_hot_button = .RESIZE;
-  }
-}
-
-ui_button_state :: (index: int, button: Ui_Button) -> Ui_Button_State {
-  if index != ui_hot_window || button != ui_hot_button return .IDLE;
-  if ui_hot_pressed return .PRESSED;
-  return .HOVER;
 }
 
 // Moves each channel toward white by `amount` (0 = unchanged, 1 = white).
@@ -307,14 +238,15 @@ ui_lighten :: (color: [3] float, amount: float) -> [3] float {
 
 ui_add_window :: (w: Ui_Window, screen: Vector2, index: int) {
   B :: UI_BORDER;
-  M :: UI_BUTTON_MARGIN;
-  S :: UI_BUTTON_SIZE;
+  M :: UI_WINDOW_BUTTON_MARGIN;
+  S :: UI_WINDOW_BUTTON_SIZE;
 
   ui_add_rect(screen, w.x, w.y, w.width - B, B, UI_COLOR_BORDER_LIT);
   ui_add_rect(screen, w.x, w.y + B, B, w.height - 2 * B, UI_COLOR_BORDER_LIT);
   ui_add_rect(screen, w.x + w.width - B, w.y, B, w.height, UI_COLOR_BORDER_SHADE);
   ui_add_rect(screen, w.x, w.y + w.height - B, w.width - B, B, UI_COLOR_BORDER_SHADE);
 
+  // The body, with a column on the right left open for the window buttons.
   inner_x := w.x + B;
   inner_y := w.y + B;
   inner_height := w.height - 2 * B;
@@ -326,31 +258,10 @@ ui_add_window :: (w: Ui_Window, screen: Vector2, index: int) {
   ui_add_rect(screen, column_x + S, inner_y + M, M, inner_height - 2 * M, UI_COLOR_BODY);
   ui_add_rect(screen, column_x, inner_y + M + S, S, inner_height - 2 * M - 2 * S, UI_COLOR_BODY);
 
-  ui_add_button(screen, w, .CLOSE,  UI_COLOR_CLOSE,  ui_button_state(index, .CLOSE));
-  ui_add_button(screen, w, .RESIZE, UI_COLOR_RESIZE, ui_button_state(index, .RESIZE));
-}
-
-ui_add_button :: (screen: Vector2, w: Ui_Window, button: Ui_Button, color: [3] float, state: Ui_Button_State) {
-  x, y := ui_button_position(w, button);
-  O :: UI_BUTTON_OUTLINE;
-  S :: UI_BUTTON_SIZE;
-
-  fill    := color;
-  outline := UI_COLOR_BUTTON_OUTLINE;
-  if state == {
-    case .HOVER;
-      fill    = ui_lighten(color, UI_BUTTON_HOVER_LIGHTEN);
-      outline = UI_COLOR_BUTTON_OUTLINE_HOT;
-    case .PRESSED;
-      fill    = ui_lighten(color, UI_BUTTON_PRESSED_LIGHTEN);
-      outline = UI_COLOR_BUTTON_OUTLINE_HOT;
+  for enum_values_as_s64(Ui_Window_Button) {
+    button := cast(Ui_Window_Button) it;
+    ui_add_window_button(screen, w, button, ui_window_button_state(index, button));
   }
-
-  ui_add_rect(screen, x, y, S, O, outline);
-  ui_add_rect(screen, x, y + S - O, S, O, outline);
-  ui_add_rect(screen, x, y + O, O, S - 2 * O, outline);
-  ui_add_rect(screen, x + S - O, y + O, O, S - 2 * O, outline);
-  ui_add_rect(screen, x + O, y + O, S - 2 * O, S - 2 * O, fill);
 }
 
 ui_add_rect :: (screen: Vector2, x: float, y: float, width: float, height: float, color: [3] float) {
@@ -367,4 +278,138 @@ ui_add_rect :: (screen: Vector2, x: float, y: float, width: float, height: float
     .{.[x1, y1], color},
     .{.[x0, y1], color},
   );
+}
+
+// ---- Window buttons ----
+// Buttons in a window's frame. Each one starts a Ui_Window_Action on its window.
+// To add one: add it to Ui_Window_Button, then give it a case in
+// ui_window_button_position, ui_window_button_color and ui_press_window_button.
+
+Ui_Window_Button :: enum u8 {
+  CLOSE;
+  RESIZE;
+}
+
+Ui_Window_Button_State :: enum u8 {
+  IDLE;
+  HOVER;
+  PRESSED;
+}
+
+ui_hot_window := -1;   // index into ui_windows of the window with the lit button, -1 = nothing lit
+ui_hot_window_button:         Ui_Window_Button;
+ui_hot_window_button_pressed: bool;
+
+ui_window_button_position :: (w: Ui_Window, button: Ui_Window_Button) -> x: float, y: float {
+  inset := UI_BORDER + UI_WINDOW_BUTTON_MARGIN;
+  top := w.y + inset;
+  right := w.x + w.width - inset - UI_WINDOW_BUTTON_SIZE;
+  bottom := w.y + w.height - inset - UI_WINDOW_BUTTON_SIZE;
+
+  if #complete button == {
+    case .CLOSE;  return right, top;
+    case .RESIZE; return right, bottom;
+  }
+  return 0, 0;
+}
+
+ui_window_button_color :: (button: Ui_Window_Button) -> [3] float {
+  if #complete button == {
+    case .CLOSE;  return UI_COLOR_WINDOW_BUTTON_CLOSE;
+    case .RESIZE; return UI_COLOR_WINDOW_BUTTON_RESIZE;
+  }
+  return UI_COLOR_WINDOW_BUTTON_CLOSE;
+}
+
+// Starts the window action of a pressed window button. `w` is the top window.
+ui_press_window_button :: (w: Ui_Window, button: Ui_Window_Button, mouse_x: float, mouse_y: float) {
+  if #complete button == {
+    case .CLOSE;
+      ui_window_action = .CLOSE;
+    case .RESIZE;
+      ui_window_action = .RESIZE;
+      ui_grab = .{w.x + w.width - mouse_x, w.y + w.height - mouse_y};
+  }
+}
+
+ui_point_on_window_button :: (w: Ui_Window, button: Ui_Window_Button, x: float, y: float) -> bool {
+  bx, by := ui_window_button_position(w, button);
+  return ui_point_in_rect(x, y, bx, by, UI_WINDOW_BUTTON_SIZE, UI_WINDOW_BUTTON_SIZE);
+}
+
+// The window button of `w` under the point, if any.
+ui_window_button_at :: (w: Ui_Window, x: float, y: float) -> found: bool, button: Ui_Window_Button {
+  for enum_values_as_s64(Ui_Window_Button) {
+    button := cast(Ui_Window_Button) it;
+    if ui_point_on_window_button(w, button, x, y) return true, button;
+  }
+  return false, .CLOSE;
+}
+
+// Which window button the cursor lights up this frame, if any.
+ui_update_hot_window_button :: (mouse_x: float, mouse_y: float) {
+  ui_hot_window = -1;
+  ui_hot_window_button_pressed = false;
+  if ui_windows.count == 0 return;
+
+  top := ui_windows.count - 1;
+
+  if ui_window_action == .CLOSE {
+    // Stay lit only while releasing would still close the window.
+    if ui_point_on_window_button(ui_windows[top], .CLOSE, mouse_x, mouse_y) {
+      ui_hot_window = top;
+      ui_hot_window_button = .CLOSE;
+      ui_hot_window_button_pressed = true;
+    }
+    return;
+  }
+
+  if ui_window_action == .RESIZE {
+    ui_hot_window = top;
+    ui_hot_window_button = .RESIZE;
+    ui_hot_window_button_pressed = true;
+    return;
+  }
+
+  // No hover while dragging a window or the camera.
+  if ui_window_action != .NONE || ui_world_has_mouse return;
+
+  index := ui_window_at(mouse_x, mouse_y);
+  if index < 0 return;
+
+  found, button := ui_window_button_at(ui_windows[index], mouse_x, mouse_y);
+  if found {
+    ui_hot_window = index;
+    ui_hot_window_button = button;
+  }
+}
+
+ui_window_button_state :: (index: int, button: Ui_Window_Button) -> Ui_Window_Button_State {
+  if index != ui_hot_window || button != ui_hot_window_button return .IDLE;
+  if ui_hot_window_button_pressed return .PRESSED;
+  return .HOVER;
+}
+
+ui_add_window_button :: (screen: Vector2, w: Ui_Window, button: Ui_Window_Button, state: Ui_Window_Button_State) {
+  x, y := ui_window_button_position(w, button);
+  O :: UI_WINDOW_BUTTON_OUTLINE;
+  S :: UI_WINDOW_BUTTON_SIZE;
+
+  color   := ui_window_button_color(button);
+  fill    := color;
+  outline := UI_COLOR_WINDOW_BUTTON_OUTLINE;
+  if state == {
+    case .HOVER;
+      fill    = ui_lighten(color, UI_WINDOW_BUTTON_HOVER_LIGHTEN);
+      outline = UI_COLOR_WINDOW_BUTTON_OUTLINE_HOT;
+    case .PRESSED;
+      fill    = ui_lighten(color, UI_WINDOW_BUTTON_PRESSED_LIGHTEN);
+      outline = UI_COLOR_WINDOW_BUTTON_OUTLINE_HOT;
+  }
+
+  ui_add_rect(screen, x, y, S, O, outline);
+  ui_add_rect(screen, x, y + S - O, S, O, outline);
+  ui_add_rect(screen, x, y + O, O, S - 2 * O, outline);
+  ui_add_rect(screen, x + S - O, y + O, O, S - 2 * O, outline);
+  ui_add_rect(screen, x + O, y + O, S - 2 * O, S - 2 * O, fill);
 }
