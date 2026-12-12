@@ -6,6 +6,10 @@ UI_COLOR_BODY           :: float.[0.133, 0.694, 0.309];
 UI_COLOR_BUTTON_OUTLINE :: float.[1,     0.788, 0.054];
 UI_COLOR_CLOSE          :: float.[0.900, 0.200, 0.150];
 UI_COLOR_RESIZE         :: float.[0.784, 0.749, 0.905];
+UI_COLOR_BUTTON_OUTLINE_HOT :: float.[1, 1, 1];
+
+UI_BUTTON_HOVER_LIGHTEN   :: 0.35;
+UI_BUTTON_PRESSED_LIGHTEN :: 0.6;
 
 UI_ALPHA :: 0.9;
 
@@ -113,6 +117,8 @@ ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height
 
   for * ui_windows ui_clamp_to_screen(it, screen_width, screen_height);
 
+  ui_update_hot_button(mouse_x, mouse_y);
+
   ui_has_mouse = ui_action != .NONE || (!ui_world_has_mouse && hovered >= 0);
 }
 
@@ -122,7 +128,7 @@ draw_ui :: (r: *Renderer) {
   screen := Vector2.{cast(float) r.width, cast(float) r.height};
 
   ui_vertices.count = 0;
-  for ui_windows ui_add_window(it, screen);
+  for ui_windows ui_add_window(it, screen, it_index);
 
   vb := renderer_write_dynamic_vertices(r, *ui_buffer, ui_vertices.data, cast(u32) ui_vertices.count);
   draw_ndc_mesh_alpha(r, vb, UI_ALPHA);
@@ -148,6 +154,16 @@ Ui_Button :: enum u8 {
 ui_action: Ui_Action;
 ui_grab: Vector2;
 ui_world_has_mouse: bool;
+
+Ui_Button_State :: enum u8 {
+  IDLE;
+  HOVER;
+  PRESSED;
+}
+
+ui_hot_window  := -1;   // index into ui_windows, -1 = nothing lit
+ui_hot_button:  Ui_Button;
+ui_hot_pressed: bool;
 ui_screen: Vector2;
 
 ui_main_window_closed: Ui_Window;
@@ -235,7 +251,61 @@ ui_point_in_rect :: (px: float, py: float, x: float, y: float, width: float, hei
   return px >= x && px < x + width && py >= y && py < y + height;
 }
 
-ui_add_window :: (w: Ui_Window, screen: Vector2) {
+// Which button the cursor lights up this frame, if any.
+ui_update_hot_button :: (mouse_x: float, mouse_y: float) {
+  ui_hot_window  = -1;
+  ui_hot_pressed = false;
+  if ui_windows.count == 0 return;
+
+  top := ui_windows.count - 1;
+
+  if ui_action == .CLOSE {
+    // Stay lit only while releasing would still close the window.
+    if ui_point_on_button(ui_windows[top], .CLOSE, mouse_x, mouse_y) {
+      ui_hot_window  = top;
+      ui_hot_button  = .CLOSE;
+      ui_hot_pressed = true;
+    }
+    return;
+  }
+
+  if ui_action == .RESIZE {
+    ui_hot_window  = top;
+    ui_hot_button  = .RESIZE;
+    ui_hot_pressed = true;
+    return;
+  }
+
+  // No hover while dragging a window or the camera.
+  if ui_action != .NONE || ui_world_has_mouse return;
+
+  index := ui_window_at(mouse_x, mouse_y);
+  if index < 0 return;
+
+  w := ui_windows[index];
+  if ui_point_on_button(w, .CLOSE, mouse_x, mouse_y) {
+    ui_hot_window = index;
+    ui_hot_button = .CLOSE;
+  } else if ui_point_on_button(w, .RESIZE, mouse_x, mouse_y) {
+    ui_hot_window = index;
+    ui_hot_button = .RESIZE;
+  }
+}
+
+ui_button_state :: (index: int, button: Ui_Button) -> Ui_Button_State {
+  if index != ui_hot_window || button != ui_hot_button return .IDLE;
+  if ui_hot_pressed return .PRESSED;
+  return .HOVER;
+}
+
+// Moves each channel toward white by `amount` (0 = unchanged, 1 = white).
+ui_lighten :: (color: [3] float, amount: float) -> [3] float {
+  result: [3] float;
+  for color  result[it_index] = lerp(it, 1.0, amount);
+  return result;
+}
+
+ui_add_window :: (w: Ui_Window, screen: Vector2, index: int) {
   B :: UI_BORDER;
   M :: UI_BUTTON_MARGIN;
   S :: UI_BUTTON_SIZE;
@@ -256,20 +326,31 @@ ui_add_window :: (w: Ui_Window, screen: Vector2) {
   ui_add_rect(screen, column_x + S, inner_y + M, M, inner_height - 2 * M, UI_COLOR_BODY);
   ui_add_rect(screen, column_x, inner_y + M + S, S, inner_height - 2 * M - 2 * S, UI_COLOR_BODY);
 
-  ui_add_button(screen, w, .CLOSE,  UI_COLOR_CLOSE);
-  ui_add_button(screen, w, .RESIZE, UI_COLOR_RESIZE);
+  ui_add_button(screen, w, .CLOSE,  UI_COLOR_CLOSE,  ui_button_state(index, .CLOSE));
+  ui_add_button(screen, w, .RESIZE, UI_COLOR_RESIZE, ui_button_state(index, .RESIZE));
 }
 
-ui_add_button :: (screen: Vector2, w: Ui_Window, button: Ui_Button, color: [3] float) {
+ui_add_button :: (screen: Vector2, w: Ui_Window, button: Ui_Button, color: [3] float, state: Ui_Button_State) {
   x, y := ui_button_position(w, button);
   O :: UI_BUTTON_OUTLINE;
   S :: UI_BUTTON_SIZE;
 
-  ui_add_rect(screen, x, y, S, O, UI_COLOR_BUTTON_OUTLINE);
-  ui_add_rect(screen, x, y + S - O, S, O, UI_COLOR_BUTTON_OUTLINE);
-  ui_add_rect(screen, x, y + O, O, S - 2 * O, UI_COLOR_BUTTON_OUTLINE);
-  ui_add_rect(screen, x + S - O, y + O, O, S - 2 * O, UI_COLOR_BUTTON_OUTLINE);
-  ui_add_rect(screen, x + O, y + O, S - 2 * O, S - 2 * O, color);
+  fill    := color;
+  outline := UI_COLOR_BUTTON_OUTLINE;
+  if state == {
+    case .HOVER;
+      fill    = ui_lighten(color, UI_BUTTON_HOVER_LIGHTEN);
+      outline = UI_COLOR_BUTTON_OUTLINE_HOT;
+    case .PRESSED;
+      fill    = ui_lighten(color, UI_BUTTON_PRESSED_LIGHTEN);
+      outline = UI_COLOR_BUTTON_OUTLINE_HOT;
+  }
+
+  ui_add_rect(screen, x, y, S, O, outline);
+  ui_add_rect(screen, x, y + S - O, S, O, outline);
+  ui_add_rect(screen, x, y + O, O, S - 2 * O, outline);
+  ui_add_rect(screen, x + S - O, y + O, O, S - 2 * O, outline);
+  ui_add_rect(screen, x + O, y + O, S - 2 * O, S - 2 * O, fill);
 }
 
 ui_add_rect :: (screen: Vector2, x: float, y: float, width: float, height: float, color: [3] float) {
