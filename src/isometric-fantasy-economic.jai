@@ -94,6 +94,7 @@ main :: () {
     defer destroy_all_gpu_models(*renderer);
 
     add_model_instance(.HELLO_WORLD_CUBE, tile_world_center(.{0, 0}));
+    add_model_instance(.GRASS_DIRT_CUBE, tile_world_center(.{2, 2}));
 
     defer free_model_instances();
 

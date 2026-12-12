@@ -142,6 +142,77 @@ float4 PSMain(PSInput input) : SV_TARGET
 
 DONE;
 
+MODEL_UV_SHADER_HLSL :: #string DONE
+cbuffer Camera : register(b0)
+{
+  row_major float4x4 view_projection;
+};
+
+struct VSInput
+{
+  float3 position : POSITION;
+  float2 uv : TEXCOORD;
+};
+
+struct PSInput
+{
+  float4 position : SV_POSITION;
+  float2 uv : TEXCOORD0;
+};
+
+PSInput VSMain(VSInput input)
+{
+  PSInput result;
+  result.position = mul(view_projection, float4(input.position, 1.0));
+  result.uv = input.uv;
+
+  return result;
+}
+
+float4 PSMain(PSInput input) : SV_TARGET
+{
+  return float4(input.uv, 0.0, 1.0);
+}
+
+DONE;
+
+MODEL_TEXTURE_SHADER_HLSL :: #string DONE
+cbuffer Camera : register(b0)
+{
+  row_major float4x4 view_projection;
+};
+
+Texture2D model_texture : register(t0);
+SamplerState model_sampler : register(s0);
+
+struct VSInput
+{
+  float3 position : POSITION;
+  float2 uv : TEXCOORD;
+};
+
+struct PSInput
+{
+  float4 position : SV_POSITION;
+  float2 uv : TEXCOORD0;
+};
+
+PSInput VSMain(VSInput input)
+{
+  PSInput result;
+  result.position = mul(view_projection, float4(input.position, 1.0));
+  result.uv = input.uv;
+
+  return result;
+}
+
+float4 PSMain(PSInput input) : SV_TARGET
+{
+  return model_texture.Sample(model_sampler, input.uv);
+}
+
+DONE;
+
 TEXT_SHADER_HLSL :: #string DONE
 
 cbuffer Screen : register(b0)

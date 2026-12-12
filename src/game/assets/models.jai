@@ -1,10 +1,12 @@
 // Models
 models := Model.[
-  .{id = .HELLO_WORLD_CUBE, file = "models/hello_world_cube.obj", scale = 0.5},
+  .{id = .HELLO_WORLD_CUBE, file = "models/hello_world_cube.obj", scale = 0.5, texture = .CUBE_DEBUG},
+  .{id = .GRASS_DIRT_CUBE,  file = "models/hello_world_cube.obj", scale = 0.5, texture = .CUBE_GRASS_DIRT},
 ];
 
 Model_Id :: enum {
   HELLO_WORLD_CUBE;
+  GRASS_DIRT_CUBE;
 }
 
 #assert models.count == enum_highest_value(Model_Id) + 1 "models needs one entry per Model_Id.";
@@ -18,7 +20,8 @@ Model :: struct {
   id: Model_Id;
   file: string;
   scale: float = 1.0;
-  vertices: [..] Vertex_World;
+  texture: Texture_Id = .MISSING;
+  vertices: [..] Vertex_Model;
   gpu: Vertex_Buffer;
 }
 
@@ -45,7 +48,7 @@ free_all_models :: () {
 upload_all_models :: (r: *Renderer) -> bool {
   for * models {
     ok: bool;
-    it.gpu, ok = create_world_mesh(r, it.vertices);
+    it.gpu, ok = create_model_mesh(r, it.vertices);
     if !ok {
       log_error("upload_all_models: can't upload model %.", it.id);
       destroy_all_gpu_models(r);
@@ -86,7 +89,7 @@ draw_model_instances :: (r: *Renderer, view_projection: Matrix4) {
     if !model.gpu.resource continue;
 
     model_view_projection := view_projection * make_translation_matrix4(it.position);
-    draw_world_mesh(r, model.gpu, model_view_projection);
+    draw_model_mesh(r, model.gpu, model_view_projection, *get_texture(model.texture).gpu);
   }
 }
 
@@ -100,9 +103,9 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
   defer free(text);
 
   positions: [..] [3] float;
-  colors: [..] [3] float;
+  uvs: [..] [2] float;
   defer array_reset(*positions);
-  defer array_reset(*colors);
+  defer array_reset(*uvs);
 
   loaded := false;
   defer if !loaded array_reset(*model.vertices);
@@ -129,17 +132,29 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
       }
 
       array_add(*positions, p);
-      array_add(*colors, .[random_get_zero_to_one(), random_get_zero_to_one(), random_get_zero_to_one()]);
-
-    } else if keyword == "f" {
-      corners: [3] int;
-      for 0..2 {
-        index, ok := parse_int(*line);
-        if !ok || index < 1 || index > positions.count {
-          log_error("load_model_from_obj: \"%\" line %: bad face index.", file, line_number);
+    } else if keyword == "vt" {
+      uv: [2] float;
+      for 0..1 {
+        value, ok := parse_float(*line);
+        if !ok {
+          log_error("load_model_from_obj: \"%\" line %: bad texture coordinate.", file, line_number);
           return false;
         }
-        corners[it] = index - 1;
+        uv[it] = value;
+      }
+
+      uv[1] = 1.0 - uv[1];
+      array_add(*uvs, uv);
+
+    } else if keyword == "f" {
+      corners: [3] Obj_Corner;
+      for 0..2 {
+        corner, ok := parse_obj_corner(*line, positions.count, uvs.count);
+        if !ok {
+          log_error("load_model_from_obj: \"%\" line %: bad face corner.", file, line_number);
+          return false;
+        }
+        corners[it] = corner;
       }
 
       _, has_more := parse_token(*line);
@@ -150,7 +165,8 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
 
       for i: int.[0, 2, 1] {
         c := corners[i];
-        array_add(*model.vertices, .{positions[c], colors[c]});
+        uv := ifx c.uv >= 0 then uvs[c.uv] else .[0, 0];
+        array_add(*model.vertices, .{positions[c.position], uv});
       }
     }
   }
@@ -162,6 +178,36 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
 
   loaded = true;
   return true;
+}
+
+Obj_Corner :: struct {
+  position: int;
+  uv: int = -1;
+}
+
+parse_obj_corner :: (line: *string, position_count: int, uv_count: int) -> Obj_Corner, bool {
+  token, has_token := parse_token(line);
+  if !has_token return .{}, false;
+
+  parts := split(token, #char "/",, temp);
+  if parts.count > 3 return .{}, false;
+
+  corner: Obj_Corner;
+  ok: bool;
+  corner.position, ok = parse_obj_index(parts[0], position_count);
+  if !ok return .{}, false;
+
+  if parts.count >= 2 && parts[1] {
+    corner.uv, ok = parse_obj_index(parts[1], uv_count);
+    if !ok return .{}, false;
+  }
+  return corner, true;
+}
+
+parse_obj_index :: (text: string, count: int) -> int, bool {
+  index, ok, rest := string_to_int(text);
+  if !ok || rest || index < 1 || index > count return -1, false;
+  return index - 1, true;
 }
 
 #import "File";

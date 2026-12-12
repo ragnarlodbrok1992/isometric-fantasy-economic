@@ -5,6 +5,23 @@ from pathlib import Path
 OUTPUT_DIRECTORY = "models"
 ASSETS_DIRECTORY = Path(__file__).resolve().parent.parent
 
+CUBE_TEXTURE_WIDTH = 512
+CUBE_TEXTURE_HEIGHT = 256
+CUBE_CELL_SIZE = 128
+
+Corners = tuple[tuple[int, int], tuple[int, int], tuple[int, int], tuple[int, int]]
+UPRIGHT_CORNERS: Corners = ((0, 1), (1, 1), (1, 0), (0, 0))
+BOTTOM_CORNERS: Corners  = ((0, 0), (0, 1), (1, 1), (1, 0))
+
+def cube_face_uvs(column: int, row: int, corners: Corners) -> list[tuple[float, float]]:
+    inset_u = 0.5 / CUBE_TEXTURE_WIDTH
+    inset_v = 0.5 / CUBE_TEXTURE_HEIGHT
+    us = (column * CUBE_CELL_SIZE / CUBE_TEXTURE_WIDTH + inset_u,
+          (column + 1) * CUBE_CELL_SIZE / CUBE_TEXTURE_WIDTH - inset_u)
+    vs = (row * CUBE_CELL_SIZE / CUBE_TEXTURE_HEIGHT + inset_v,
+          (row + 1) * CUBE_CELL_SIZE / CUBE_TEXTURE_HEIGHT - inset_v)
+    return [(us[cu], 1.0 - vs[cv]) for cu, cv in corners]
+
 def ensure_output_directory() -> Path:
     output_path = ASSETS_DIRECTORY / OUTPUT_DIRECTORY
     if not output_path.is_dir():
@@ -28,8 +45,25 @@ def build_hello_world_cube() -> bpy.types.Object:
         (2, 3, 7, 6), (3, 0, 4, 7),
     ]
 
+    face_uvs = [
+        cube_face_uvs(1, 1, BOTTOM_CORNERS),
+        cube_face_uvs(0, 1, UPRIGHT_CORNERS),
+        cube_face_uvs(0, 0, UPRIGHT_CORNERS),
+        cube_face_uvs(1, 0, UPRIGHT_CORNERS),
+        cube_face_uvs(2, 0, UPRIGHT_CORNERS),
+        cube_face_uvs(3, 0, UPRIGHT_CORNERS),
+    ]
+
     mesh = bpy.data.meshes.new("HelloWorldCube")
     mesh.from_pydata(verts, [], faces)
+
+    uv_layer = mesh.uv_layers.new(name="UVMap")
+    if uv_layer is None:
+        raise RuntimeError("Can't create a UV layer for the cube.")
+    face_corners_uvs = [uv for uvs in face_uvs for uv in uvs]
+    for loop_index, uv in enumerate(face_corners_uvs):
+        uv_layer.uv[loop_index].vector = uv
+
     mesh.update()
 
     obj = bpy.data.objects.new("HelloWorldCube", mesh)
@@ -56,7 +90,7 @@ def create_hello_world_cube_obj_file(output_path: Path) -> Path:
     bpy.ops.wm.obj_export(
         filepath=str(file_path),
         export_materials=False,  # no .mtl file next to the .obj
-        export_uv=False,         # the cube has no UV map
+        export_uv=True,
         export_normals=False,
         export_triangulated_mesh=True,
         forward_axis="Y",
