@@ -11,8 +11,8 @@ Input  :: #import "Input";
 
 #load "game/camera.jai";
 #load "game/tiles.jai";
-#load "game/hud.jai";
-#load "game/ui.jai";
+#load "game/gui/hud.jai";
+#load "game/gui/ui.jai";
 
 #load "game/assets/textures.jai";
 #load "game/assets/fonts.jai";
@@ -21,8 +21,23 @@ Input  :: #import "Input";
 WINDOW_TITLE :: "Isometric Fantasy Economic";
 
 WINDOW_HANDLE : HWND;
-WINDOW_WIDTH  : s32 = 1280;
-WINDOW_HEIGHT : s32 = 720;
+WINDOW_WIDTH  : s32 = 1920;
+WINDOW_HEIGHT : s32 = 1080;
+
+window_centered_position :: (client_width: s32, client_height: s32) -> x: int, y: int {
+  work: RECT;
+  if !SystemParametersInfoW(SPI_GETWORKAREA, 0, *work, 0) return -1, -1;
+
+  outer := RECT.{0, 0, client_width, client_height};
+  AdjustWindowRect(*outer, WS_OVERLAPPEDWINDOW, .FALSE);
+  outer_width := outer.right - outer.left;
+  outer_height := outer.bottom - outer.top;
+
+  x := work.left + (work.right - work.left - outer_width) / 2;
+  y := work.top + (work.bottom - work.top - outer_height) / 2;
+
+  return max(x, work.left), max(y, work.top);
+}
 
 DEBUG          :: true;
 ASSERT_ON_FAIL :: true;
@@ -60,7 +75,8 @@ main :: () {
     }
 
     // Game engine - initialization
-    WINDOW_HANDLE = Window.create_window(WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_TITLE);
+    window_x, window_y := window_centered_position(WINDOW_WIDTH, WINDOW_HEIGHT);
+    WINDOW_HANDLE = Window.create_window(WINDOW_WIDTH, WINDOW_HEIGHT, WINDOW_TITLE, window_x, window_y);
 
     renderer: Renderer;
     if !renderer_init(*renderer, WINDOW_HANDLE, xx WINDOW_WIDTH, xx WINDOW_HEIGHT) return;

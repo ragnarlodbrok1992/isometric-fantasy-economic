@@ -413,3 +413,5 @@ ui_add_window_button :: (screen: Vector2, w: Ui_Window, button: Ui_Window_Button
   ui_add_rect(screen, x + S - O, y + O, O, S - 2 * O, outline);
   ui_add_rect(screen, x + O, y + O, S - 2 * O, S - 2 * O, fill);
 }
+
+// Regular buttons as an UI element
