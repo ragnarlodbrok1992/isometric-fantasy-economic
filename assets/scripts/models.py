@@ -1,6 +1,11 @@
+import sys
 import bpy
+import argparse
 
+from collections.abc import Callable
+from enum import Enum, auto
 from pathlib import Path
+from typing import TypeVar
 
 OUTPUT_DIRECTORY = "models"
 ASSETS_DIRECTORY = Path(__file__).resolve().parent.parent
@@ -99,18 +104,59 @@ def create_hello_world_cube_obj_file(output_path: Path) -> Path:
     print(f"Exported: {file_path}")
     return file_path
 
+def build_character_model() -> bpy.types.Object:
+    pass
+
+def create_character_model(output_path: Path) -> Path:
+    print(f"Generating character model.")
+    file_path = output_path / "character_model.obj"
+    return file_path
+
 # Assumption - running this from repository root directory obvious
 # How to check with mypy:
 # (remember about installing fake-bpy-module for your version of blender)
 # mypy --strict assets\scripts\models.py
 # How to run:
-# blender --background --factory-startup --python assets\scripts\models.py
+# blender --background --factory-startup --python assets\scripts\models.py -- <model_to_generate>
+class ModelSelection(Enum):
+    CUBE = auto()
+    CHARACTER = auto()
+
+E = TypeVar("E", bound=Enum)
+
+def enum_by_name(enum_cls: type[E]) -> Callable[[str], E]:
+    def parse(s: str) -> E:
+        try:
+            return enum_cls[s.upper()]
+        except KeyError:
+            names = ", ".join(m.name.lower() for m in enum_cls)
+            raise argparse.ArgumentTypeError(
+                    f"invalid choice: {s!r} (choose from {names})")
+    parse.__name__ = enum_cls.__name__
+    return parse
+
 if __name__ == "__main__":
     print("Models generation script.")
+
+    # Blender ignores all script options after '--', those are ours arguments
+    script_argv: list[str] = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+
+    parser: argparse.ArgumentParser = argparse.ArgumentParser(prog="models.py",
+                                                              description="Models generator.")
+    parser.add_argument("--model",
+                        type=enum_by_name(ModelSelection),
+                        default=ModelSelection.CUBE,
+                        metavar="{" + ",".join(m.name.lower() for m in ModelSelection) + "}")
+    args: argparse.Namespace = parser.parse_args(script_argv)
+
     output_path = ensure_output_directory()
 
-    # 1. Hello world cube - blender importable format (gltf)
-    create_hello_world_cube(output_path)
-
-    # 2. Hello world cube - Wavefront Technologies obj
-    create_hello_world_cube_obj_file(output_path)
+    match args.model:
+        case ModelSelection.CUBE:
+            # 1. Hello world cube - blender importable format (gltf)
+            create_hello_world_cube(output_path)
+            # 2. Hello world cube - Wavefront Technologies obj
+            create_hello_world_cube_obj_file(output_path)
+        case ModelSelection.CHARACTER:
+            # 1. Character model - some basic model of a character (humanoid like)
+            create_character_model(output_path)
