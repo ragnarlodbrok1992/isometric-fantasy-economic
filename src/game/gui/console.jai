@@ -6,8 +6,9 @@ CONSOLE_COLOR_BACKGROUND   :: float.[0.050, 0.060, 0.080];
 CONSOLE_COLOR_BORDER_LIT   :: float.[0.550, 0.750, 0.950];
 CONSOLE_COLOR_BORDER_SHADE :: float.[0.080, 0.200, 0.400];
 CONSOLE_COLOR_INPUT_BAR    :: float.[0.120, 0.140, 0.180];
-CONSOLE_COLOR_TEXT         :: float.[0.900, 0.920, 0.900, 1];
 CONSOLE_COLOR_CURSOR       :: float.[0.900, 0.920, 0.900];
+CONSOLE_COLOR_TEXT         :: float.[0.900, 0.920, 0.900, 1];
+CONSOLE_COLOR_CURSOR_TEXT  :: float.[0.050, 0.060, 0.080, 1];
 
 CONSOLE_ALPHA :: 0.85;
 
@@ -86,10 +87,7 @@ console_update_keyboard :: (dt: float, screen_width: float, screen_height: float
 
       if console_has_keyboard() && it.utf32 >= 32 && it.utf32 <= 126 {
         layout := console_layout(screen_width, screen_height);
-        if console_input_count < layout.max_input {
-          console_input[console_input_count] = cast(u8) it.utf32;
-          console_input_count += 1;
-        }
+        if console_input_count < layout.max_input  console_input_insert(cast(u8) it.utf32);
         console_blink_time = 0;
       }
       continue;
@@ -98,9 +96,19 @@ console_update_keyboard :: (dt: float, screen_width: float, screen_height: float
     if it.type != .KEYBOARD || !it.key_pressed || !console_has_keyboard() continue;
 
     if it.key_code == {
+      case .ARROW_LEFT;   console_cursor = max(console_cursor - 1, 0);
+      case .ARROW_RIGHT;  console_cursor = min(console_cursor + 1, console_input_count);
+      case .HOME;         console_cursor = 0;
+      case .END;          console_cursor = console_input_count;
+
       case .BACKSPACE;
-        if console_input_count > 0  console_input_count -= 1;
-        console_blink_time = 0;
+        if console_cursor > 0 {
+          console_cursor -= 1;
+          console_input_remove(console_cursor);
+        }
+
+      case .DELETE;
+        if console_cursor < console_input_count  console_input_remove(console_cursor);
 
       case .ENTER;
         if it.repeat || console_input_count == 0 continue;
@@ -108,8 +116,11 @@ console_update_keyboard :: (dt: float, screen_width: float, screen_height: float
         console_log(tprint("> %", command));
         console_run(command);
         console_input_count = 0;
-        console_blink_time = 0;
+        console_cursor = 0;
+
+      case; continue;
     }
+    console_blink_time = 0;
   }
 }
 
@@ -178,16 +189,31 @@ draw_console :: (r: *Renderer) {
     add_text_vertices(*console_text_vertices, font, line, layout.log.x, y, CONSOLE_COLOR_TEXT);
   }
 
-  input := string.{console_input_count, console_input.data};
-  if input.count > layout.max_input  advance(*input, input.count - layout.max_input);
+  first_char := 0;
+  if console_input_count > layout.max_input {
+    first_char = clamp(console_cursor - layout.max_input, 0, console_input_count - layout.max_input);
+  }
+  input := string.{min(console_input_count - first_char, layout.max_input), console_input.data + first_char};
+  cursor_column := console_cursor - first_char;
+
   text_x := bar.x + P;
   text_y := bar.y + P;
-  add_text_vertices(*console_text_vertices, font, input, text_x, text_y, CONSOLE_COLOR_TEXT);
+  cursor_x := text_x + cursor_column * layout.char_width;
+  cursor_on := console_focused && fmod_cycling(console_blink_time, 2 * CONSOLE_CURSOR_BLINK) < CONSOLE_CURSOR_BLINK;
 
-  cursor_on := fmod_cycling(console_blink_time, 2 * CONSOLE_CURSOR_BLINK) < CONSOLE_CURSOR_BLINK;
-  if console_focused && cursor_on {
-    cursor_x := text_x + input.count * layout.char_width;
+  if cursor_on {
     console_add_rect(screen, cursor_x, text_y, layout.char_width, CONSOLE_LINE_SPACING, CONSOLE_COLOR_CURSOR);
+  }
+
+  if cursor_on && cursor_column < input.count {
+    before := string.{cursor_column, input.data};
+    under  := string.{1, input.data + cursor_column};
+    after  := string.{input.count - cursor_column - 1, input.data + cursor_column + 1};
+    add_text_vertices(*console_text_vertices, font, before, text_x, text_y, CONSOLE_COLOR_TEXT);
+    add_text_vertices(*console_text_vertices, font, under, cursor_x, text_y, CONSOLE_COLOR_CURSOR_TEXT);
+    add_text_vertices(*console_text_vertices, font, after, cursor_x + layout.char_width, text_y, CONSOLE_COLOR_TEXT);
+  } else {
+    add_text_vertices(*console_text_vertices, font, input, text_x, text_y, CONSOLE_COLOR_TEXT);
   }
 
   vb := renderer_write_dynamic_vertices(r, *console_buffer, console_vertices.data, cast(u32) console_vertices.count);
@@ -212,6 +238,19 @@ console_blink_time: float64;
 
 console_input: [CONSOLE_MAX_INPUT] u8;
 console_input_count: int;
+console_cursor: int;
+
+console_input_insert :: (c: u8) {
+  for < console_cursor + 1..console_input_count console_input[it] = console_input[it - 1];
+  console_input[console_cursor] = c;
+  console_input_count += 1;
+  console_cursor += 1;
+}
+
+console_input_remove :: (index: int) {
+  for index..console_input_count - 2 console_input[it] = console_input[it + 1];
+  console_input_count -= 1;
+}
 
 console_mouse_over:     bool;
 console_mouse_captured: bool;
