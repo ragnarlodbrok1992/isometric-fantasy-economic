@@ -6,6 +6,8 @@ CLAUDE.md
 
 notes/
 
+**/__pycache__/
+
 # Various assets folders - we don't want them in repostiory
 # the assets are generated proceduraly so run proper scripts
 # Or are taken from thirdparty sources
