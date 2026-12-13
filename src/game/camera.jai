@@ -71,7 +71,7 @@ isometric_camera_update :: (c: *Camera, dt: float, cursor_x: float, cursor_y: fl
   }
 
   for Input.events_this_frame {
-    if it.type != .KEYBOARD || !it.key_pressed || it.repeat continue;
+    if it.type != .KEYBOARD || !it.key_pressed || it.repeat || console_has_keyboard() continue;
     if it.key_code == xx #char "Q" c.yaw -= 90 * DEGREES;
     if it.key_code == xx #char "E" c.yaw += 90 * DEGREES;
   }
@@ -176,7 +176,7 @@ free_camera_enter :: (c: *Free_Camera, iso: Camera) {
 
 camera_handle_mode_switch :: () {
   for Input.events_this_frame {
-    if it.type != .KEYBOARD || !it.key_pressed || it.repeat continue;
+    if it.type != .KEYBOARD || !it.key_pressed || it.repeat || console_has_keyboard() continue;
     if it.key_code != xx #char "C" continue;
 
     camera_toggle_mode();
@@ -212,6 +212,8 @@ unproject :: (inverse_vp: Matrix4, ndc_x: float, ndc_y: float, depth: float) -> 
 }
 
 key_down :: (key: Input.Key_Code) -> bool {
+  is_mouse_button := key == .MOUSE_BUTTON_LEFT || key == .MOUSE_BUTTON_MIDDLE || key == .MOUSE_BUTTON_RIGHT;
+  if console_has_keyboard() && !is_mouse_button return false;
   return (Input.input_button_states[key] & .DOWN) != 0;
 }
 

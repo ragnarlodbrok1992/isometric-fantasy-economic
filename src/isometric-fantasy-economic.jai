@@ -13,6 +13,7 @@ Input  :: #import "Input";
 #load "game/tiles.jai";
 #load "game/gui/hud.jai";
 #load "game/gui/ui.jai";
+#load "game/gui/console.jai";
 
 #load "game/assets/textures.jai";
 #load "game/assets/fonts.jai";
@@ -120,6 +121,10 @@ main :: () {
     if !ui_init(*renderer) return;
     defer ui_shutdown(*renderer);
 
+    if !console_init(*renderer) return;
+    defer console_shutdown(*renderer);
+    console_log("Console ready. Type 'help' for the list of commands.");
+
     // Running the engine
     init_ok = true;
     last_time := seconds_since_init();
@@ -143,10 +148,12 @@ main :: () {
             }
         }
 
+        console_update_keyboard(dt, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
         for Input.events_this_frame {
             if it.type == .QUIT then quit_engine = true;
-            if it.type == .KEYBOARD && it.key_code == .ESCAPE && it.key_pressed  quit_engine = true;
-            if it.type == .KEYBOARD && it.key_code == .F1 && it.key_pressed && !it.repeat ui_open_main_window(xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
+            if it.type != .KEYBOARD || console_has_keyboard() continue;
+            if it.key_code == .ESCAPE && it.key_pressed  quit_engine = true;
+            if it.key_code == .F1 && it.key_pressed && !it.repeat ui_open_main_window(xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
         }
 
         mouse_x, mouse_y, mouse_ok := Window.get_mouse_pointer_position(WINDOW_HANDLE, false);
@@ -155,8 +162,9 @@ main :: () {
           mouse_y = WINDOW_HEIGHT / 2;
         }
 
-        ui_update(xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
-        camera_uses_mouse := !ui_has_mouse;
+        console_update_mouse(xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
+        ui_update(xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT, console_has_mouse());
+        camera_uses_mouse := !ui_has_mouse && !console_has_mouse();
 
         camera_handle_mode_switch();
 
@@ -168,6 +176,7 @@ main :: () {
 
         if renderer_begin_frame(*renderer, CLEAR_COLOR) {
             defer renderer_end_frame(*renderer);
+            defer draw_console(*renderer);
             defer text_flush(*renderer);
 
             aspect := cast(float) WINDOW_WIDTH / max(WINDOW_HEIGHT, 1);

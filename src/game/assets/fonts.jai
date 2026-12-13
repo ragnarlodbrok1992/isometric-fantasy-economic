@@ -6,11 +6,13 @@ FONT_ATLAS_SIZE :: 512;
 GLYPH_PADDING :: 1;
 
 fonts := Font.[
-  .{id = .UI, file = "fonts/ShareTechMono-Regular.ttf", pixel_height = 20},
+  .{id = .UI,      file = "fonts/ShareTechMono-Regular.ttf", pixel_height = 20},
+  .{id = .CONSOLE, file = "fonts/ProggyClean.ttf",           pixel_height = 13},
 ];
 
 Font_Id :: enum {
   UI;
+  CONSOLE;
 }
 
 #assert fonts.count == enum_highest_value(Font_Id) + 1 "fonts needs one entry per Font_Id.";

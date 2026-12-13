@@ -92,8 +92,7 @@ ui_open_main_window :: (screen_width: float, screen_height: float) {
   array_add(*ui_windows, w);
 }
 
-// Mouse position in client pixels, y down. Call once per frame, before the camera.
-ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height: float) {
+ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height: float, mouse_blocked := false) {
   if screen_width <= 0 || screen_height <= 0 {
     ui_has_mouse = false;
     return;
@@ -101,8 +100,13 @@ ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height
 
   ui_follow_screen_resize(screen_width, screen_height);
 
+  if mouse_blocked {
+    mouse_x = -1;
+    mouse_y = -1;
+  }
+
   left := Input.input_button_states[Input.Key_Code.MOUSE_BUTTON_LEFT];
-  pressed := (left & .START) != 0;
+  pressed := (left & .START) != 0 && !mouse_blocked;
   held := (left & .DOWN) != 0;
 
   if !held {
