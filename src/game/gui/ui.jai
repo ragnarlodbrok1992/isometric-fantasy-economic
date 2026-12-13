@@ -27,12 +27,12 @@ UI_WINDOW_MIN_SIZE :: 2 * (UI_BORDER + UI_WINDOW_BUTTON_MARGIN + UI_WINDOW_BUTTO
 
 UI_MAIN_WINDOW_X :: 40.0;
 UI_MAIN_WINDOW_Y :: 60.0;
-UI_MAIN_WINDOW_WIDTH :: 300.0;
+UI_MAIN_WINDOW_WIDTH :: 320.0;
 UI_MAIN_WINDOW_HEIGHT :: 600.0;
 
 UI_MAX_WINDOWS :: 32;
 UI_NUM_OF_WINDOW_BUTTONS :: #run enum_names(Ui_Window_Button).count;
-UI_QUADS_PER_WINDOW :: 4 + 5 + UI_NUM_OF_WINDOW_BUTTONS * 5;
+UI_QUADS_PER_WINDOW :: 4 + 5 + UI_NUM_OF_WINDOW_BUTTONS * 5 + UI_MAX_BUTTONS_PER_WINDOW * 5;
 UI_VERTEX_COUNT :: UI_MAX_WINDOWS * UI_QUADS_PER_WINDOW * 6;
 
 Ui_Window :: struct {
@@ -41,6 +41,9 @@ Ui_Window :: struct {
   width: float;
   height: float;
   is_main: bool;
+
+  buttons: [UI_MAX_BUTTONS_PER_WINDOW] Ui_Button;
+  button_count: int;
 }
 
 ui_windows: [..] Ui_Window;
@@ -49,16 +52,23 @@ ui_has_mouse: bool;
 
 ui_init :: (r: *Renderer) -> bool {
   ok: bool;
+
   ui_buffer, ok = renderer_create_dynamic_vertex_buffer(r, UI_VERTEX_COUNT, size_of(Vertex_NDC));
+  if !ok return false;
+  ui_text_buffer, ok = renderer_create_dynamic_vertex_buffer(r, UI_TEXT_VERTEX_COUNT, size_of(Vertex_Text));
   if !ok return false;
 
   array_reserve(*ui_vertices, UI_VERTEX_COUNT);
+  array_reserve(*ui_text_vertices, UI_TEXT_VERTEX_COUNT);
+
   return true;
 }
 
 ui_shutdown :: (r: *Renderer) {
   array_reset(*ui_windows);
   array_reset(*ui_vertices);
+  array_reset(*ui_text_vertices);
+  renderer_destroy_dynamic_vertex_buffer(r, *ui_text_buffer);
   renderer_destroy_dynamic_vertex_buffer(r, *ui_buffer);
 }
 
@@ -77,6 +87,8 @@ ui_open_main_window :: (screen_width: float, screen_height: float) {
   w.height = max(min(UI_MAIN_WINDOW_HEIGHT, screen_height - UI_MAIN_WINDOW_Y), UI_WINDOW_MIN_SIZE);
   w.x = UI_MAIN_WINDOW_X;
   w.y = UI_MAIN_WINDOW_Y;
+
+  ui_window_add_button(*w, "Switch camera projection", camera_toggle_mode);
   array_add(*ui_windows, w);
 }
 
@@ -94,9 +106,12 @@ ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height
   held := (left & .DOWN) != 0;
 
   if !held {
-    if ui_window_action != .NONE ui_release_window_action(mouse_x, mouse_y);
+    action: Ui_Button_Action;
+    if ui_window_action != .NONE action = ui_release_window_action(mouse_x, mouse_y);
     ui_window_action = .NONE;
     ui_world_has_mouse = false;
+
+    if action action();
   }
 
   hovered := ui_window_at(mouse_x, mouse_y);
@@ -120,6 +135,7 @@ ui_update :: (mouse_x: float, mouse_y: float, screen_width: float, screen_height
   for * ui_windows ui_clamp_to_screen(it, screen_width, screen_height);
 
   ui_update_hot_window_button(mouse_x, mouse_y);
+  ui_update_hot_button(mouse_x, mouse_y);
 
   ui_has_mouse = ui_window_action != .NONE || (!ui_world_has_mouse && hovered >= 0);
 }
@@ -130,10 +146,34 @@ draw_ui :: (r: *Renderer) {
   screen := Vector2.{cast(float) r.width, cast(float) r.height};
 
   ui_vertices.count = 0;
-  for ui_windows ui_add_window(it, screen, it_index);
+  ui_text_vertices.count = 0;
+
+  ranges: [UI_MAX_WINDOWS] Ui_Draw_Range;
+  for ui_windows {
+    range := *ranges[it_index];
+    range.first_vertex      = cast(u32) ui_vertices.count;
+    range.first_text_vertex = cast(u32) ui_text_vertices.count;
+
+    ui_add_window(it, screen, it_index);
+
+    range.vertex_count      = cast(u32) ui_vertices.count      - range.first_vertex;
+    range.text_vertex_count = cast(u32) ui_text_vertices.count - range.first_text_vertex;
+  }
 
   vb := renderer_write_dynamic_vertices(r, *ui_buffer, ui_vertices.data, cast(u32) ui_vertices.count);
-  draw_ndc_mesh_alpha(r, vb, UI_ALPHA);
+  text_vb: Vertex_Buffer;
+  if ui_text_vertices.count {
+    text_vb = renderer_write_dynamic_vertices(r, *ui_text_buffer, ui_text_vertices.data, cast(u32) ui_text_vertices.count);
+  }
+
+  font := get_font(UI_BUTTON_FONT);
+  for 0..ui_windows.count - 1 {
+    range := ranges[it];
+    draw_ndc_mesh_alpha_range(r, vb, range.first_vertex, range.vertex_count, UI_ALPHA);
+    if range.text_vertex_count {
+      draw_text_vertices_range(r, text_vb, range.first_text_vertex, range.text_vertex_count, *font.gpu);
+    }
+  }
 }
 
 #scope_file
@@ -141,12 +181,23 @@ draw_ui :: (r: *Renderer) {
 ui_buffer: Dynamic_Vertex_Buffer;
 ui_vertices: [..] Vertex_NDC;
 
+ui_text_buffer: Dynamic_Vertex_Buffer;
+ui_text_vertices: [..] Vertex_Text;
+
+Ui_Draw_Range :: struct {
+  first_vertex:      u32;
+  vertex_count:      u32;
+  first_text_vertex: u32;
+  text_vertex_count: u32;
+}
+
 // What the left mouse button is doing to the top window while it is held.
 Ui_Window_Action :: enum u8 {
   NONE;
   DRAG;    // grabbed by the body or the frame
   CLOSE;   // pressed the close button; closes on release over it
   RESIZE;  // dragging the resize button
+  BUTTON;  // pressed regular button; action on release!
 }
 
 ui_window_action: Ui_Window_Action;
@@ -193,8 +244,6 @@ ui_window_at :: (x: float, y: float) -> int {
   return -1;
 }
 
-// Brings the window to the front and starts dragging it, or hands the press
-// to the window button under the mouse.
 ui_press_window :: (index: int, mouse_x: float, mouse_y: float) {
   pressed_window := ui_windows[index];
   array_ordered_remove_by_index(*ui_windows, index);
@@ -204,18 +253,29 @@ ui_press_window :: (index: int, mouse_x: float, mouse_y: float) {
   found, button := ui_window_button_at(w, mouse_x, mouse_y);
   if found {
     ui_press_window_button(w, button, mouse_x, mouse_y);
-  } else {
-    ui_window_action = .DRAG;
-    ui_grab = .{mouse_x - w.x, mouse_y - w.y};
+    return;
   }
+
+  regular_button := ui_button_at(w, mouse_x, mouse_y);
+  if regular_button >= 0 {
+    ui_window_action = .BUTTON;
+    ui_active_button = regular_button;
+    return;
+  }
+
+  ui_window_action = .DRAG;
+  ui_grab = .{mouse_x - w.x, mouse_y - w.y};
 }
 
-// The left mouse button was let go during an action on the top window.
-ui_release_window_action :: (mouse_x: float, mouse_y: float) {
+ui_release_window_action :: (mouse_x: float, mouse_y: float) -> Ui_Button_Action {
   w := ui_windows[ui_windows.count - 1];
   if ui_window_action == .CLOSE && ui_point_on_window_button(w, .CLOSE, mouse_x, mouse_y) {
     ui_close_top_window();
   }
+  if ui_window_action == .BUTTON && ui_button_at(w, mouse_x, mouse_y) == ui_active_button {
+    return w.buttons[ui_active_button].action;
+  }
+  return null;
 }
 
 ui_clamp_to_screen :: (w: *Ui_Window, screen_width: float, screen_height: float) {
@@ -262,6 +322,8 @@ ui_add_window :: (w: Ui_Window, screen: Vector2, index: int) {
     button := cast(Ui_Window_Button) it;
     ui_add_window_button(screen, w, button, ui_window_button_state(index, button));
   }
+
+  for 0..w.button_count - 1 ui_add_button(screen, w, it, ui_button_state(index, it));
 }
 
 ui_add_rect :: (screen: Vector2, x: float, y: float, width: float, height: float, color: [3] float) {
@@ -415,3 +477,174 @@ ui_add_window_button :: (screen: Vector2, w: Ui_Window, button: Ui_Window_Button
 }
 
 // Regular buttons as an UI element
+UI_COLOR_BUTTON       :: float.[0.200, 0.450, 0.750];
+UI_COLOR_BUTTON_LIT   :: float.[0.550, 0.750, 0.950];
+UI_COLOR_BUTTON_SHADE :: float.[0.080, 0.200, 0.400];
+UI_COLOR_BUTTON_LABEL :: float.[1, 1, 1, 1];
+
+UI_BUTTON_HOT_LIGHTEN :: 0.25;
+
+UI_MAX_BUTTONS_PER_WINDOW :: 16;
+
+UI_BUTTON_MIN_HEIGHT     :: 28.0;
+UI_BUTTON_MAX_HEIGHT     :: 48.0;
+UI_BUTTON_OUTLINE        :: 2.0;
+UI_BUTTON_SPACING        :: 4.0;
+UI_BUTTON_PADDING        :: 6.0;
+UI_BUTTON_LABEL_PADDING  :: 4.0;
+UI_BUTTON_PRESSED_OFFSET :: 1.0;
+
+UI_BUTTON_FONT :: Font_Id.UI;
+UI_MAX_LABEL_GLYPHS :: 4096;
+UI_TEXT_VERTEX_COUNT :: UI_MAX_LABEL_GLYPHS * 6;
+
+Ui_Button_Action :: #type ();
+
+Ui_Button :: struct {
+  label: string;
+  height: float;
+  action: Ui_Button_Action;
+}
+
+// TODO: Make the button list have scrollbar if the height of buttons is higher than total window height.
+ui_window_add_button :: (w: *Ui_Window, label: string, action: Ui_Button_Action, height := UI_BUTTON_MAX_HEIGHT) -> bool {
+  if w.button_count >= UI_MAX_BUTTONS_PER_WINDOW return false;
+
+  w.buttons[w.button_count] = .{
+    label  = label,
+    height = clamp(height, UI_BUTTON_MIN_HEIGHT, UI_BUTTON_MAX_HEIGHT),
+    action = action,
+  };
+  w.button_count += 1;
+  return true;
+}
+
+ui_button_area :: (w: Ui_Window) -> x: float, y: float, width: float, height: float {
+  column_x := w.x + w.width - UI_BORDER - UI_WINDOW_BUTTON_MARGIN - UI_WINDOW_BUTTON_SIZE;
+
+  x := w.x + UI_BORDER + UI_BUTTON_PADDING;
+  y := w.y + UI_BORDER + UI_BUTTON_PADDING;
+  width  := column_x - UI_BUTTON_PADDING - x;
+  height := w.y + w.height - UI_BORDER - UI_BUTTON_PADDING - y;
+  return x, y, width, height;
+}
+
+ui_button_rect :: (w: Ui_Window, index: int) -> x: float, y: float, width: float, height: float, visible: bool {
+  area_x, area_y, area_width, area_height := ui_button_area(w);
+
+  y := area_y;
+  for 0..index - 1  y += w.buttons[it].height + UI_BUTTON_SPACING;
+  height := w.buttons[index].height;
+
+  visible := area_width > 2 * UI_BUTTON_OUTLINE && y + height <= area_y + area_height;
+  return area_x, y, area_width, height, visible;
+}
+
+ui_active_button: int;
+
+ui_hot_button_window := -1;
+ui_hot_button:         int;
+ui_hot_button_pressed: bool;
+
+ui_button_at :: (w: Ui_Window, x: float, y: float) -> int {
+  for 0..w.button_count - 1 {
+    bx, by, bw, bh, visible := ui_button_rect(w, it);
+    if visible && ui_point_in_rect(x, y, bx, by, bw, bh) return it;
+  }
+  return -1;
+}
+
+ui_update_hot_button :: (mouse_x: float, mouse_y: float) {
+  ui_hot_button_window = -1;
+  ui_hot_button_pressed = false;
+  if ui_windows.count == 0 return;
+
+  top := ui_windows.count - 1;
+
+  if ui_window_action == .BUTTON {
+    if ui_button_at(ui_windows[top], mouse_x, mouse_y) == ui_active_button {
+      ui_hot_button_window  = top;
+      ui_hot_button         = ui_active_button;
+      ui_hot_button_pressed = true;
+    }
+    return;
+  }
+
+  if ui_window_action != .NONE || ui_world_has_mouse return;
+
+  index := ui_window_at(mouse_x, mouse_y);
+  if index < 0 return;
+
+  button := ui_button_at(ui_windows[index], mouse_x, mouse_y);
+  if button >= 0 {
+    ui_hot_button_window = index;
+    ui_hot_button        = button;
+  }
+}
+
+ui_button_state :: (window: int, button: int) -> Ui_Window_Button_State {
+  if window != ui_hot_button_window || button != ui_hot_button return .IDLE;
+  if ui_hot_button_pressed return .PRESSED;
+  return .HOVER;
+}
+
+ui_add_button :: (screen: Vector2, w: Ui_Window, index: int, state: Ui_Window_Button_State) {
+  x, y, width, height, visible := ui_button_rect(w, index);
+  if !visible return;
+  O :: UI_BUTTON_OUTLINE;
+
+  fill  := UI_COLOR_BUTTON;
+  lit   := UI_COLOR_BUTTON_LIT;
+  shade := UI_COLOR_BUTTON_SHADE;
+  if state != .IDLE {
+    fill  = ui_lighten(fill,  UI_BUTTON_HOT_LIGHTEN);
+    lit   = ui_lighten(lit,   UI_BUTTON_HOT_LIGHTEN);
+    shade = ui_lighten(shade, UI_BUTTON_HOT_LIGHTEN);
+  }
+  if state == .PRESSED {
+    lit, shade = shade, lit;
+  }
+
+  ui_add_rect(screen, x, y, width - O, O, lit);
+  ui_add_rect(screen, x, y + O, O, height - 2 * O, lit);
+  ui_add_rect(screen, x + width - O, y, O, height, shade);
+  ui_add_rect(screen, x, y + height - O, width - O, O, shade);
+  ui_add_rect(screen, x + O, y + O, width - 2 * O, height - 2 * O, fill);
+  ui_add_button_label(w.buttons[index].label, x, y, width, height, state == .PRESSED);
+}
+
+ui_add_button_label :: (label: string, x: float, y: float, width: float, height: float, pressed: bool) {
+  ELLIPSIS :: "...";
+  font := get_font(UI_BUTTON_FONT);
+  max_width := width - 2 * (UI_BUTTON_OUTLINE + UI_BUTTON_LABEL_PADDING);
+
+  text := label;
+  ellipsis := "";
+  text_w := text_width(font, text);
+  if text_w > max_width {
+    ellipsis = ELLIPSIS;
+    room := max_width - text_width(font, ELLIPSIS);
+    if room < 0 return;
+
+    text_w = 0;
+    text.count = 0;
+    while text.count < label.count {
+      advance := cast(float) get_glyph(font, label[text.count]).advance;
+      if text_w + advance > room break;
+      text_w += advance;
+      text.count += 1;
+    }
+  }
+
+  if ui_text_vertices.count + (text.count + ellipsis.count) * 6 > UI_TEXT_VERTEX_COUNT return;
+
+  tx := x + (width  - text_w - text_width(font, ellipsis)) / 2;
+  ty := y + (height - font.line_height) / 2;
+  if pressed {
+    tx += UI_BUTTON_PRESSED_OFFSET;
+    ty += UI_BUTTON_PRESSED_OFFSET;
+  }
+
+  add_text_vertices(*ui_text_vertices, font, text, tx, ty, UI_COLOR_BUTTON_LABEL);
+  if ellipsis  add_text_vertices(*ui_text_vertices, font, ellipsis, tx + text_w, ty, UI_COLOR_BUTTON_LABEL);
+}

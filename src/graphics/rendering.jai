@@ -102,6 +102,10 @@ draw_ndc_mesh_alpha :: (r: *Renderer, vb: Vertex_Buffer, alpha: float) {
   renderer_draw(r, ndc_alpha_pipeline, vb, .[alpha]);
 }
 
+draw_ndc_mesh_alpha_range :: (r: *Renderer, vb: Vertex_Buffer, first_vertex: u32, vertex_count: u32, alpha: float) {
+  renderer_draw_range(r, ndc_alpha_pipeline, vb, first_vertex, vertex_count, .[alpha]);
+}
+
 create_world_mesh :: (r: *Renderer, vertices: [] Vertex_World) -> Vertex_Buffer, bool {
   vb, ok := renderer_create_vertex_buffer(r, vertices.data, xx vertices.count, size_of(Vertex_World));
   return vb, ok;
@@ -137,6 +141,11 @@ draw_text_vertices :: (r: *Renderer, vb: Vertex_Buffer, atlas: *Gpu_Texture) {
   renderer_draw(r, text_pipeline, vb, screen_size, atlas);
 }
 
+draw_text_vertices_range :: (r: *Renderer, vb: Vertex_Buffer, first_vertex: u32, vertex_count: u32, atlas: *Gpu_Texture) {
+  screen_size := float.[cast(float) r.width, cast(float) r.height];
+  renderer_draw_range(r, text_pipeline, vb, first_vertex, vertex_count, screen_size, atlas);
+}
+
 MAX_TEXT_GLYPHS :: 4096;
 WHITE :: float.[1, 1, 1, 1];
 
@@ -144,6 +153,10 @@ draw_text :: (font: *Font, text: string, x: float, y: float, color := WHITE) {
   if !text_font text_font = font;
   assert(text_font == font, "draw_text: font % after font % in one frame; only one font per text_flush for now.", font.id, text_font.id);
 
+  add_text_vertices(*text_vertices, font, text, x, y, color);
+}
+
+add_text_vertices :: (vertices: *[..] Vertex_Text, font: *Font, text: string, x: float, y: float, color := WHITE) {
   start_x := floor(x + 0.5);
   pen_x := start_x;
   baseline := floor(y + 0.5) + font.ascender;
@@ -167,7 +180,7 @@ draw_text :: (font: *Font, text: string, x: float, y: float, color := WHITE) {
       u0, v0 := glyph.uv_min.x, glyph.uv_min.y;
       u1, v1 := glyph.uv_max.x, glyph.uv_max.y;
 
-      array_add(*text_vertices,
+      array_add(vertices,
       .{.[x0, y0], .[u0, v0], color},
       .{.[x1, y0], .[u1, v0], color},
       .{.[x1, y1], .[u1, v1], color},
@@ -177,6 +190,16 @@ draw_text :: (font: *Font, text: string, x: float, y: float, color := WHITE) {
     }
     pen_x += cast(float) glyph.advance;
   }
+}
+
+text_width :: (font: *Font, text: string) -> float {
+  width: float;
+  rest := text;
+  while rest.count {
+    c := utf8_next_character(*rest);
+    width += cast(float) get_glyph(font, c).advance;
+  }
+  return width;
 }
 
 text_flush :: (r: *Renderer) {

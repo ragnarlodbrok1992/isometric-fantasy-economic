@@ -179,12 +179,16 @@ camera_handle_mode_switch :: () {
     if it.type != .KEYBOARD || !it.key_pressed || it.repeat continue;
     if it.key_code != xx #char "C" continue;
 
-    if camera_mode == .ISOMETRIC {
-      free_camera_enter(*free_camera, main_camera);
-      camera_mode = .FREE;
-    } else {
-      camera_mode = .ISOMETRIC;
-    }
+    camera_toggle_mode();
+  }
+}
+
+camera_toggle_mode :: () {
+  if camera_mode == .ISOMETRIC {
+    free_camera_enter(*free_camera, main_camera);
+    camera_mode = .FREE;
+  } else {
+    camera_mode = .ISOMETRIC;
   }
 }
 
