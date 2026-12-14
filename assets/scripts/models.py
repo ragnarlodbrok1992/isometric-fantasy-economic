@@ -137,6 +137,10 @@ def atlas_uv(part: Part, u: float, v: float) -> UV:
     bottom = (rect.y + rect.height) / TEXTURE_HEIGHT - inset_v
     return (left + (right - left) * u, 1.0 - (top + (bottom - top) * v))
 
+def superellipse(value: float, squareness: float) -> float:
+    # cos/sin of the ring angle bent toward a square: 2.0 keeps the ellipse.
+    return math.copysign(abs(value) ** (2.0 / squareness), value)
+
 def build_part_mesh(part: Part) -> bpy.types.Mesh:
     start = Vector(part.start)
     axis = Vector(part.end) - start
@@ -158,12 +162,19 @@ def build_part_mesh(part: Part) -> bpy.types.Mesh:
         for j in range(n):
             # j = 0 is at the back of the part, so the UV seam is hidden there.
             angle = -0.5 * math.pi + 2.0 * math.pi * j / n
-            offset = side * (math.cos(angle) * ring.half_width) + front * (math.sin(angle) * ring.half_depth)
-            verts.append(center + offset - pivot)
+            across = superellipse(math.cos(angle), part.squareness)
+            along  = superellipse(math.sin(angle), part.squareness)
+            offset = side * (across * ring.half_width) + front * (along * ring.half_depth)
+            verts.append(center + offset)
     first_center = len(verts)
-    verts.append(start + front * rings[0].shift - pivot)
+    verts.append(start + front * rings[0].shift)
     last_center = len(verts)
-    verts.append(start + axis * length + front * rings[-1].shift - pivot)
+    verts.append(start + axis * length + front * rings[-1].shift)
+
+    for v in verts:
+        if part.floor is not None:
+            v.z = max(v.z, part.floor)
+        v -= pivot
 
     def ring_vertex(i: int, j: int) -> int:
         return i * n + j % n
