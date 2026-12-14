@@ -1,4 +1,4 @@
-// How to run this script (and any other): jai -quiet -o <name_of_the_script>.jai - <args>
+// How to run this script (and any other): jai -quiet <name_of_the_script>.jai - <args>
 
 GRASS_GREEN_BASE : RGB : .{34,   85,  34};
 DIRT_BROWN_BASE  : RGB : .{113,  70,  19};
@@ -19,9 +19,12 @@ Cube_Face :: enum {
 }
 
 print_help :: () {
-  print("textures.jai --> args for this script are:\n");
-  print("\tgenerate: generate the textures (all of them for now).\n");
-  print("\tcube: generate only the cube textures.\n");
+  print("textures.jai --> args for this script are (one or more, written to assets/textures):\n");
+  print("\tgenerate: generate all the textures below.\n");
+  print("\tterrain: missing_texture, grass_noise, dirt_noise and sand_noise.\n");
+  print("\tcube: cube_debug and cube_grass_dirt.\n");
+  print("\tcharacter: character and character_debug (reads assets/models/character_model.obj).\n");
+  print("Example: jai -quiet assets\\scripts\\textures.jai - terrain cube\n");
 }
 
 #run {
@@ -41,54 +44,59 @@ print_help :: () {
     print("arg[%]: %\n", it_index, it);
 
     if it == "generate" {
-      // Test generation
-      // 1. Checker pattern
-      {
-        img := make_image(128, 128);
-        defer free_image(*img);
-        generate_checker(*img, cell = 8, a = .{0, 0, 0}, b = .{255, 0, 255});
-        save_png(img, tprint("%/missing_texture.png", out_dir));
-      }
-
-      // 2. Noise
-      // a. grass
-      // b. dirt
-      // c. sand
-      {
-        img := make_image(128, 128);
-        defer free_image(*img);
-        generate_noise(*img, seed = 1234, base = GRASS_GREEN_BASE, spread = 30);
-        save_png(img, tprint("%/grass_noise.png", out_dir));
-      }
-
-      {
-        img := make_image(128, 128);
-        defer free_image(*img);
-        generate_noise(*img, seed = 1234, base = DIRT_BROWN_BASE, spread = 30);
-        save_png(img, tprint("%/dirt_noise.png", out_dir));
-      }
-
-      {
-        img := make_image(128, 128);
-        defer free_image(*img);
-        generate_noise(*img, seed = 1234, base = SAND_SANDY_BASE, spread = 30);
-        save_png(img, tprint("%/sand_noise.png", out_dir));
-      }
+      // 1. Terrain
+      generate_terrain_textures(out_dir);
 
       // 3. Cube textures
       generate_cube_textures(out_dir);
 
       // 4. Character textures generate
       generate_character_textures(out_dir);
+    } else if it == "terrain" {
+      generate_terrain_textures(out_dir);
     } else if it == "cube" {
       generate_cube_textures(out_dir);
     } else if it == "character" {
       generate_character_textures(out_dir);
-    } else if it == "wadas" {
-      // 5. Wadas character
-      generate_character_wadas_texture(out_dir);
     }
   }
+}
+
+// Terrain generation
+
+generate_terrain_textures :: (out_dir: string) {
+    // 1. Checker pattern
+    {
+      img := make_image(128, 128);
+      defer free_image(*img);
+      generate_checker(*img, cell = 8, a = .{0, 0, 0}, b = .{255, 0, 255});
+      save_png(img, tprint("%/missing_texture.png", out_dir));
+    }
+
+    // 2. Noise
+    // a. grass
+    // b. dirt
+    // c. sand
+    {
+      img := make_image(128, 128);
+      defer free_image(*img);
+      generate_noise(*img, seed = 1234, base = GRASS_GREEN_BASE, spread = 30);
+      save_png(img, tprint("%/grass_noise.png", out_dir));
+    }
+
+    {
+      img := make_image(128, 128);
+      defer free_image(*img);
+      generate_noise(*img, seed = 1234, base = DIRT_BROWN_BASE, spread = 30);
+      save_png(img, tprint("%/dirt_noise.png", out_dir));
+    }
+
+    {
+      img := make_image(128, 128);
+      defer free_image(*img);
+      generate_noise(*img, seed = 1234, base = SAND_SANDY_BASE, spread = 30);
+      save_png(img, tprint("%/sand_noise.png", out_dir));
+    }
 }
 
 // Functions, structures and interfaces
@@ -201,10 +209,6 @@ Character_Part :: struct {
   name: string;  // The part's `o` name in the .obj, e.g. "upper_arm_l".
   kind: string;  // The name without its _l / _r side, e.g. "upper_arm".
   rect: Rect;    // The part's rectangle in the texture, in pixels.
-}
-
-generate_character_wadas_texture :: (out_dir: string) {
-
 }
 
 generate_character_textures :: (out_dir: string) {
