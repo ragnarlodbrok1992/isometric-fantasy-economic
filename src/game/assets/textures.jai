@@ -6,6 +6,8 @@ textures := Texture.[
   .{id = .SAND,    file = "textures/sand_noise.png"},
   .{id = .CUBE_DEBUG, file = "textures/cube_debug.png"},
   .{id = .CUBE_GRASS_DIRT, file = "textures/cube_grass_dirt.png"},
+  .{id = .CHARACTER, file = "textures/character.png"},
+  .{id = .CHARACTER_DEBUG, file = "textures/character_debug.png"},
 ];
 
 Texture_Id :: enum {
@@ -15,6 +17,8 @@ Texture_Id :: enum {
   SAND;
   CUBE_DEBUG;
   CUBE_GRASS_DIRT;
+  CHARACTER;
+  CHARACTER_DEBUG;
 }
 
 #assert textures.count == enum_highest_value(Texture_Id) + 1 "texture needs one entry per Texture_Id.";

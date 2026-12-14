@@ -77,8 +77,16 @@ print_help :: () {
 
       // 3. Cube textures
       generate_cube_textures(out_dir);
+
+      // 4. Character textures generate
+      generate_character_textures(out_dir);
     } else if it == "cube" {
       generate_cube_textures(out_dir);
+    } else if it == "character" {
+      generate_character_textures(out_dir);
+    } else if it == "wadas" {
+      // 5. Wadas character
+      generate_character_wadas_texture(out_dir);
     }
   }
 }
@@ -170,8 +178,303 @@ generate_noise :: (img: *Image, rect: Rect, seed: u64, base: RGB, spread: int) {
   }
 }
 
-// Cube textures
+// Characters functions
 
+// data/character.py: TEXTURE_WIDTH, TEXTURE_HEIGHT.
+CHARACTER_TEXTURE_SIZE :: 512;
+CHARACTER_MODEL_FILE   :: "../models/character_model.obj";  // Relative to this script's folder.
+
+SKIN_BASE     : RGB : .{224, 172, 135};
+LIPS_BASE     : RGB : .{176,  98,  86};
+HAIR_BASE     : RGB : .{ 74,  48,  28};
+EYE_WHITE     : RGB : .{236, 232, 224};
+EYE_IRIS      : RGB : .{ 60,  80, 110};
+TUNIC_BASE    : RGB : .{ 86, 108,  58};
+TROUSERS_BASE : RGB : .{ 98,  78,  56};
+BELT_BASE     : RGB : .{ 64,  40,  22};
+BUCKLE_BASE   : RGB : .{196, 164,  70};
+BOOT_BASE     : RGB : .{ 72,  46,  28};
+LACE_BASE     : RGB : .{170, 150, 110};
+SOLE_BASE     : RGB : .{ 38,  28,  20};
+
+Character_Part :: struct {
+  name: string;  // The part's `o` name in the .obj, e.g. "upper_arm_l".
+  kind: string;  // The name without its _l / _r side, e.g. "upper_arm".
+  rect: Rect;    // The part's rectangle in the texture, in pixels.
+}
+
+generate_character_wadas_texture :: (out_dir: string) {
+
+}
+
+generate_character_textures :: (out_dir: string) {
+  model_file := tprint("%1%2", #filepath, CHARACTER_MODEL_FILE);
+  parts, ok := load_character_parts(model_file);
+  if !ok return;
+  print("character: % parts read from %\n", parts.count, model_file);
+
+  // 1. Debug texture: shows where each part's rectangle lands on the model.
+  {
+    img := make_image(CHARACTER_TEXTURE_SIZE, CHARACTER_TEXTURE_SIZE);
+    defer free_image(*img);
+    generate_checker(*img, cell = 8, a = .{0, 0, 0}, b = .{255, 0, 255});
+    for parts paint_character_debug(*img, it, it_index);
+    save_png(img, tprint("%/character_debug.png", out_dir));
+  }
+
+  // 2. Basic villager: skin, tunic, trousers, boots and a face.
+  {
+    img := make_image(CHARACTER_TEXTURE_SIZE, CHARACTER_TEXTURE_SIZE);
+    defer free_image(*img);
+    generate_checker(*img, cell = 8, a = .{0, 0, 0}, b = .{255, 0, 255});
+    for parts paint_character_part(*img, it, seed = cast(u64) (100 + it_index));
+    save_png(img, tprint("%/character.png", out_dir));
+  }
+}
+
+// Reads every part's rectangle back from the UVs of the exported model, so the
+// texture always matches the model. A part's UVs span its AtlasRect from
+// data/character.py, inset by half a pixel on every side.
+load_character_parts :: (file: string) -> [..] Character_Part, bool {
+  Bounds :: struct {
+    min_x, min_y: float = FLOAT32_MAX;
+    max_x, max_y: float = -FLOAT32_MAX;
+  }
+
+  parts: [..] Character_Part;
+  parts.allocator = temp;
+  bounds: [..] Bounds;
+  bounds.allocator = temp;
+
+  text, read_ok := read_entire_file(file);
+  if !read_ok {
+    print("Can't read \"%\". Generate it first: models.py --model character.\n", file);
+    return parts, false;
+  }
+  defer free(text);
+
+  rest := text;
+  line_number := 0;
+  while rest {
+    found, line, after := split_from_left(rest, #char "\n");
+    rest = ifx found then after else "";
+    line_number += 1;
+
+    keyword, has_keyword := parse_token(*line);
+    if !has_keyword continue;
+
+    if keyword == "o" {
+      name, has_name := parse_token(*line);
+      if !has_name {
+        print("\"%\" line %: object without a name.\n", file, line_number);
+        return parts, false;
+      }
+
+      part := array_add(*parts);
+      part.name = copy_string(name,, temp);
+      part.kind = part.name;
+      if ends_with(part.kind, "_l") || ends_with(part.kind, "_r")  part.kind.count -= 2;
+      array_add(*bounds, .{});
+    } else if keyword == "vt" {
+      if !parts {
+        print("\"%\" line %: texture coordinate before the first object.\n", file, line_number);
+        return parts, false;
+      }
+
+      u, u_ok := parse_float(*line);
+      v, v_ok := parse_float(*line);
+      if !u_ok || !v_ok {
+        print("\"%\" line %: bad texture coordinate.\n", file, line_number);
+        return parts, false;
+      }
+
+      // Pixels, origin at the top-left corner of the image.
+      x := u * CHARACTER_TEXTURE_SIZE;
+      y := (1.0 - v) * CHARACTER_TEXTURE_SIZE;
+      b := *bounds[bounds.count - 1];
+      b.min_x = min(b.min_x, x);
+      b.max_x = max(b.max_x, x);
+      b.min_y = min(b.min_y, y);
+      b.max_y = max(b.max_y, y);
+    }
+  }
+
+  if !parts {
+    print("\"%\" has no objects.\n", file);
+    return parts, false;
+  }
+
+  for * parts {
+    b := bounds[it_index];
+    if b.min_x > b.max_x {
+      print("\"%\": part % has no texture coordinates.\n", file, it.name);
+      return parts, false;
+    }
+
+    // min = edge + 0.5 and max = edge + size - 0.5.
+    it.rect.x = cast(int) floor(b.min_x);
+    it.rect.y = cast(int) floor(b.min_y);
+    it.rect.w = cast(int) (b.max_x - b.min_x + 1.5);
+    it.rect.h = cast(int) (b.max_y - b.min_y + 1.5);
+
+    r := it.rect;
+    if r.x < 0 || r.y < 0 || r.x + r.w > CHARACTER_TEXTURE_SIZE || r.y + r.h > CHARACTER_TEXTURE_SIZE {
+      print("\"%\": part % has rectangle % outside the texture.\n", file, it.name, r);
+      return parts, false;
+    }
+  }
+
+  return parts, true;
+}
+
+// Inside a part's rectangle (see data/character.py):
+//   - the top edge is the part's `start`, the bottom edge its `end`: t = 0..1,
+//   - u = 0..1 goes around: back, side, front (u = 0.5), other side, back,
+//   - the caps take their colors from the top and bottom rows.
+// The start of the pelvis, torso, neck and head is their lower end, so those
+// rectangles hold the part upside down. The other side at u = 0.25 is
+// axis x front, which differs between the left and right parts: keep colors
+// symmetric around u = 0.5.
+paint_character_debug :: (img: *Image, part: Character_Part, index: int) {
+  DEBUG_COLORS :: RGB.[
+    .{200,  60,  60}, .{ 60, 170,  70}, .{ 60,  90, 200}, .{210, 180,  40},
+    .{170,  70, 190}, .{ 40, 170, 170}, .{220, 120,  40}, .{120, 120, 120},
+  ];
+  FRONT :: RGB.{255, 255, 255};  // u = 0.5
+  SIDE  :: RGB.{ 20,  20,  20};  // u = 0.25, the part's side axis (axis x front)
+  START :: RGB.{  0,   0,   0};  // top rows, the part's `start` and its cap
+
+  r := part.rect;
+  base := DEBUG_COLORS[index % DEBUG_COLORS.count];
+  bar := max(2, r.h / 16);
+  line := max(1, r.w / 32);
+
+  for y: 0..r.h - 1 for x: 0..r.w - 1 {
+    c := base;
+    if ((x / 8) + (y / 8)) % 2  c = shade(c, -40);  // shows stretching
+    if abs(x - r.w / 2) < line          c = FRONT;
+    if abs(x - r.w / 4) < line          c = SIDE;
+    if y < bar                          c = START;
+    set_pixel(img, r.x + x, r.y + y, c);
+  }
+}
+
+paint_character_part :: (img: *Image, part: Character_Part, seed: u64) {
+  random_seed(seed);
+  r := part.rect;
+  for y: 0..r.h - 1 for x: 0..r.w - 1 {
+    c, spread := character_color(part, x, y);
+    set_pixel(img, r.x + x, r.y + y, shade(c, random_int(-spread, spread)));
+  }
+}
+
+// Color of pixel (x, y) inside the part's rectangle, and how much noise it gets.
+character_color :: (part: Character_Part, x: int, y: int) -> RGB, int {
+  w := part.rect.w;
+  h := part.rect.h;
+  u := (x + 0.5) / w;
+  t := (y + 0.5) / h;
+  d := abs(u - 0.5);  // 0 at the front, 0.5 at the back.
+
+  kind := part.kind;
+  if kind == {
+    case "head";
+      c, spread := head_color(u, t, w, h);
+      return c, spread;
+
+    case "neck"; #through;
+    case "hand"; #through;
+    case "index"; #through;
+    case "middle"; #through;
+    case "ring"; #through;
+    case "little"; #through;
+    case "thumb";
+      return SKIN_BASE, 3;
+
+    case "torso";
+      // V neckline at the top, on the front of the shoulders cap too.
+      if d < (t - 0.86) * 0.6  return SKIN_BASE, 3;
+      return TUNIC_BASE, 6;
+
+    case "pelvis";
+      // Lower end at t = 0, waist at t = 1. Tunic over the hips, belt, trousers.
+      if t >= 0.62 && t < 0.72 {
+        fx := abs(u - 0.5) * w;
+        if fx < 4 && !(fx < 1.5 && t > 0.65 && t < 0.69)  return BUCKLE_BASE, 4;
+        return BELT_BASE, 4;
+      }
+      if t >= 0.36  return TUNIC_BASE, 6;
+      if t >= 0.30  return shade(TUNIC_BASE, -25), 4;  // hem
+      return TROUSERS_BASE, 6;
+
+    case "upper_arm";
+      return TUNIC_BASE, 6;
+
+    case "forearm";
+      // Sleeve with a darker cuff, then the bare wrist.
+      if t < 0.38  return TUNIC_BASE, 6;
+      if t < 0.45  return shade(TUNIC_BASE, -25), 4;
+      return SKIN_BASE, 3;
+
+    case "thigh";
+      return TROUSERS_BASE, 6;
+
+    case "shin";
+      // Trousers tucked into boots; the boot top is folded over.
+      if t < 0.55  return TROUSERS_BASE, 6;
+      if t < 0.62  return shade(BOOT_BASE, 22), 5;
+      return BOOT_BASE, 5;
+
+    case "foot";
+      // Heel at t = 0, toes at t = 1, top of the foot at u = 0.5.
+      fx := abs(u - 0.5) * w;
+      if t > 0.30 && t < 0.56 && fx < 4 && y % 5 < 2  return LACE_BASE, 3;
+      if t > 0.86  return shade(BOOT_BASE, -12), 5;  // toe cap
+      return BOOT_BASE, 5;
+
+    case "sole";
+      return SOLE_BASE, 3;
+  }
+
+  print("character: no colors for part %; painted magenta.\n", part.name);
+  return .{255, 0, 255}, 0;
+}
+
+// The head's rectangle runs from the chin (t = 0) to the crown (t = 1), with the
+// face in the middle (u = 0.5), so in the image the face is upside down.
+head_color :: (u: float, t: float, w: int, h: int) -> RGB, int {
+  fx := (u - 0.5) * w;  // Pixels from the middle of the face; + is the side at u > 0.5.
+  fy := t * h;          // Pixels up from the chin.
+  ax := abs(fx);
+  d  := abs(u - 0.5);
+
+  inside :: (x: float, y: float, cx: float, cy: float, rx: float, ry: float) -> bool {
+    dx := (x - cx) / rx;
+    dy := (y - cy) / ry;
+    return dx * dx + dy * dy <= 1.0;
+  }
+
+  // Hair: low at the back, above the ears at the sides, high on the forehead.
+  hairline := 0.77 - max(0.0, d - 0.12) * 1.35;
+  if t > hairline  return HAIR_BASE, 10;
+
+  EYE_X :: 8.5;
+  EYE_Y :: 0.53;
+  if inside(ax, fy, EYE_X, EYE_Y * h, 1.6, 2.0)            return EYE_IRIS, 0;
+  if inside(ax, fy, EYE_X, EYE_Y * h, 3.2, 2.4)            return EYE_WHITE, 0;
+  if ax > 5.5 && ax < 12.5 && fy > 0.585 * h && fy < 0.61 * h  return HAIR_BASE, 4;  // brows
+
+  if ax < 5.5 && fy > 0.24 * h && fy < 0.26 * h            return LIPS_BASE, 2;  // mouth
+  if ax > 1 && ax < 3 && fy > 0.355 * h && fy < 0.37 * h   return shade(SKIN_BASE, -60), 2;  // nostrils
+  if ax < 1.5 && fy > 0.37 * h && fy < 0.47 * h            return shade(SKIN_BASE, -12), 2;  // nose ridge
+
+  // Ears on the sides, a quarter of the way around.
+  if inside(abs(d - 0.25) * w, fy, 0, 0.5 * h, 2.5, 8)     return shade(SKIN_BASE, -22), 3;
+
+  return SKIN_BASE, 3;
+}
+
+// Cube textures
 cube_cell_rect :: (column: int, row: int) -> Rect {
   return .{column * CUBE_CELL, row * CUBE_CELL, CUBE_CELL, CUBE_CELL};
 }
@@ -339,5 +642,6 @@ random_int :: (low: int, high: int) -> int {
 #import "Compiler";
 #import "File";
 #import "Random";
+#import "String";
 #import "Math";
 #import "stb_image_write";

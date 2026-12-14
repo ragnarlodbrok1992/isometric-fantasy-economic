@@ -112,6 +112,7 @@ main :: () {
 
     add_model_instance(.HELLO_WORLD_CUBE, tile_world_center(.{0, 0}));
     add_model_instance(.GRASS_DIRT_CUBE, tile_world_center(.{2, 2}));
+    add_model_instance(.CHARACTER, tile_world_center(.{4, 4}));
 
     defer free_model_instances();
 

@@ -2,11 +2,13 @@
 models := Model.[
   .{id = .HELLO_WORLD_CUBE, file = "models/hello_world_cube.obj", scale = 0.5, texture = .CUBE_DEBUG},
   .{id = .GRASS_DIRT_CUBE,  file = "models/hello_world_cube.obj", scale = 0.5, texture = .CUBE_GRASS_DIRT},
+  .{id = .CHARACTER,        file = "models/character_model.obj",  scale = 1.0, texture = .CHARACTER}
 ];
 
 Model_Id :: enum {
   HELLO_WORLD_CUBE;
   GRASS_DIRT_CUBE;
+  CHARACTER;
 }
 
 #assert models.count == enum_highest_value(Model_Id) + 1 "models needs one entry per Model_Id.";
