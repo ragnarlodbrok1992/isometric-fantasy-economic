@@ -39,6 +39,10 @@ Free_Camera :: struct {
   max_pitch: float = 89.0 * DEGREES;
 
   fov: float = 60.0 * DEGREES;
+  fov_min: float = 20.0 * DEGREES;
+  fov_max: float = 100.0 * DEGREES;
+  fov_step: float = 5.0 * DEGREES;
+
   near: float = 0.1;
   far: float = 1000.0;
 }
@@ -146,6 +150,11 @@ free_camera_update :: (c: *Free_Camera, dt: float, use_mouse: bool) {
     c.yaw -= cast(float) Input.mouse_delta_x * c.look_sensitivity;
     c.pitch += cast(float) Input.mouse_delta_y * c.look_sensitivity;
     c.pitch = clamp(c.pitch, -c.max_pitch, c.max_pitch);
+  }
+
+  if use_mouse && Input.mouse_delta_z != 0 {
+    notches := cast(float) Input.mouse_delta_z / WHEEL_NOTCH;
+    c.fov = clamp(c.fov - notches * c.fov_step, c.fov_min, c.fov_max);
   }
 
   forward := free_camera_forward(c);

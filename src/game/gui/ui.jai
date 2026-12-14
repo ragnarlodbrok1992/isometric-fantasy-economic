@@ -44,6 +44,9 @@ Ui_Window :: struct {
 
   buttons: [UI_MAX_BUTTONS_PER_WINDOW] Ui_Button;
   button_count: int;
+
+  labels: [UI_MAX_LABELS_PER_WINDOW] Ui_Label_Text;
+  label_count: int;
 }
 
 ui_windows: [..] Ui_Window;
@@ -89,6 +92,27 @@ ui_open_main_window :: (screen_width: float, screen_height: float) {
   w.y = UI_MAIN_WINDOW_Y;
 
   ui_window_add_button(*w, "Switch camera projection", camera_toggle_mode);
+
+  ui_window_add_label(*w, () -> string {
+    return ifx camera_mode == .FREE then "Camera: Free" else "Camera: Isometric";
+  });
+
+  ui_window_add_label(*w, () -> string {
+    if camera_mode == .FREE return tprint("Position: %", ui_vector3_text(free_camera.position));
+    return tprint("Target: %", ui_vector3_text(main_camera.target));
+  });
+
+  ui_window_add_label(*w, () -> string {
+    if camera_mode == .FREE return tprint("FOV: % deg", ui_float_text(free_camera.fov / DEGREES));
+    return tprint("Zoom: % (% - %)", ui_float_text(main_camera.zoom), ui_float_text(main_camera.zoom_min), ui_float_text(main_camera.zoom_max));
+  });
+
+  ui_window_add_label(*w, () -> string {
+    yaw := ifx camera_mode == .FREE then free_camera.yaw else main_camera.yaw;
+    pitch := ifx camera_mode == .FREE then free_camera.pitch else main_camera.pitch;
+    return tprint("Yaw: % deg  Pitch: % deg", ui_float_text(yaw / DEGREES), ui_float_text(pitch / DEGREES));
+  });
+
   array_add(*ui_windows, w);
 }
 
@@ -328,6 +352,7 @@ ui_add_window :: (w: Ui_Window, screen: Vector2, index: int) {
   }
 
   for 0..w.button_count - 1 ui_add_button(screen, w, it, ui_button_state(index, it));
+  ui_add_labels(w);
 }
 
 ui_add_rect :: (screen: Vector2, x: float, y: float, width: float, height: float, color: [3] float) {
@@ -651,4 +676,59 @@ ui_add_button_label :: (label: string, x: float, y: float, width: float, height:
 
   add_text_vertices(*ui_text_vertices, font, text, tx, ty, UI_COLOR_BUTTON_LABEL);
   if ellipsis  add_text_vertices(*ui_text_vertices, font, ellipsis, tx + text_w, ty, UI_COLOR_BUTTON_LABEL);
+}
+
+// Labels
+
+UI_COLOR_LABEL :: float.[1, 1, 1, 1];
+UI_MAX_LABELS_PER_WINDOW :: 16;
+UI_LABEL_SPACING :: 2.0;
+
+Ui_Label_Text :: #type () -> string;
+
+ui_window_add_label :: (w: *Ui_Window, text: Ui_Label_Text) -> bool {
+  if w.label_count >= UI_MAX_LABELS_PER_WINDOW return false;
+
+  w.labels[w.label_count] = text;
+  w.label_count += 1;
+  return true;
+}
+
+ui_float_text :: (value: float) -> string {
+  return tprint("%", FormatFloat.{value = value, trailing_width = 2, zero_removal = .NO});
+}
+
+ui_vector3_text :: (v: Vector3) -> string {
+  return tprint("%, %, %", ui_float_text(v.x), ui_float_text(v.y), ui_float_text(v.z));
+}
+
+ui_add_labels :: (w: Ui_Window) {
+  if w.label_count == 0 return;
+
+  font := get_font(UI_BUTTON_FONT);
+  line_height := cast(float) font.line_height;
+  area_x, area_y, area_width, area_height := ui_button_area(w);
+
+  y := area_y;
+  for 0..w.button_count - 1 y += w.buttons[it].height + UI_BUTTON_SPACING;
+
+  for 0..w.label_count - 1 {
+    if y + line_height > area_y + area_height return;
+
+    text := w.labels[it]();
+    text_w: float;
+    fit := 0;
+    while fit < text.count {
+      advance := cast(float) get_glyph(font, text[fit]).advance;
+      if text_w + advance > area_width break;
+      text_w += advance;
+      fit += 1;
+    }
+    text.count = fit;
+
+    if ui_text_vertices.count + text.count * 6 > UI_TEXT_VERTEX_COUNT return;
+    add_text_vertices(*ui_text_vertices, font, text, area_x, y, UI_COLOR_LABEL);
+
+    y += line_height + UI_LABEL_SPACING;
+  }
 }
