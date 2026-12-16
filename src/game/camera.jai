@@ -33,7 +33,7 @@ Free_Camera :: struct {
   position: Vector3;
   yaw: float = 45.0 * DEGREES;
   pitch: float = ISO_PITCH_DIMETRIC;
-  move_speed: float = 20.0;
+  move_speed: float = 10.0;
 
   look_sensitivity: float = 0.0025;
   max_pitch: float = 89.0 * DEGREES;

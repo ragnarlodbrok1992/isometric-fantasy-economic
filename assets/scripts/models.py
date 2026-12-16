@@ -235,12 +235,27 @@ def build_character_model() -> bpy.types.Object:
 
     return objects[PARTS[0].name]
 
+def write_skeleton(file_path: Path, model_name: str) -> None:
+    lines = [
+        f"# Skeleton of {model_name}, written by models.py from data/character.py.",
+        "# part <name> <parent, or - for none> <pivot x> <pivot y> <pivot z>",
+        "# Pivots are model-space joint positions in meters. Parents come before their children.",
+    ]
+    for part in PARTS:
+        parent = "-" if part.parent is None else part.parent
+        x, y, z = part.pivot
+        lines.append(f"part {part.name} {parent} {x:.6f} {y:.6f} {z:.6f}")
+
+    file_path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    print(f"Exported: {file_path}")
+
 def create_character_model(output_path: Path) -> Path:
     print("Generating character model.")
     build_character_model()
 
     file_path = output_path / "character_model.obj"
     export_obj(file_path)
+    write_skeleton(output_path / "character_model.skel", file_path.name)
     return file_path
 
 # Assumption - running this from repository root directory obvious

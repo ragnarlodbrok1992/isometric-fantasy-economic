@@ -2,7 +2,7 @@
 models := Model.[
   .{id = .HELLO_WORLD_CUBE, file = "models/hello_world_cube.obj", scale = 0.5, texture = .CUBE_DEBUG},
   .{id = .GRASS_DIRT_CUBE,  file = "models/hello_world_cube.obj", scale = 0.5, texture = .CUBE_GRASS_DIRT},
-  .{id = .CHARACTER,        file = "models/character_model.obj",  scale = 1.0, texture = .CHARACTER},
+  .{id = .CHARACTER,        file = "models/character_model.obj",  scale = 1.0, texture = .CHARACTER, skeleton_file = "models/character_model.skel"},
 ];
 
 Model_Id :: enum {
@@ -23,9 +23,22 @@ Model :: struct {
   file: string;
   scale: float = 1.0;
   texture: Texture_Id = .MISSING;
+  skeleton_file: string;
   vertices: [..] Vertex_Model;
+  parts: [..] Model_Part;
+  has_skeleton: bool;
   gpu: Vertex_Buffer;
 }
+
+Model_Part :: struct {
+  name: string;
+  first_vertex: u32;
+  vertex_count: u32;
+  parent: int = -1;
+  pivot: Vector3;
+}
+
+UNNAMED_MODEL_PART :: "unnamed";
 
 // Functions
 get_model :: (id: Model_Id) -> *Model {
@@ -38,13 +51,30 @@ load_all_models :: () -> bool {
       free_all_models();
       return false;
     }
-    log("Model % loaded: % triangles.", it.id, it.vertices.count / 3);
+
+    if it.skeleton_file && !load_skeleton(it, assets_path(it.skeleton_file)) {
+      free_all_models();
+      return false;
+    }
+
+    skeleton := ifx it.has_skeleton then tprint("skeleton \"%\"", it.skeleton_file) else "no skeleton";
+    log("Model % loaded: % triangles, % parts, %.",
+        it.id, it.vertices.count / 3, it.parts.count, skeleton);
   }
   return true;
 }
 
 free_all_models :: () {
-  for * models array_reset(*it.vertices);
+  for * models {
+    array_reset(*it.vertices);
+    free_model_parts(it);
+  }
+}
+
+free_model_parts :: (model: *Model) {
+  for model.parts free(it.name);
+  array_reset(*model.parts);
+  model.has_skeleton = false;
 }
 
 upload_all_models :: (r: *Renderer) -> bool {
@@ -70,6 +100,12 @@ destroy_all_gpu_models :: (r: *Renderer) {
 Model_Instance :: struct {
   model: Model_Id;
   position: Vector3;
+  pose: Pose;
+
+  animation: Animation_Id;
+  animation_time: float;
+  animation_speed := 1.0;
+  animation_playing: bool;
 }
 
 model_instances: [..] Model_Instance;
@@ -78,10 +114,12 @@ add_model_instance :: (model: Model_Id, position: Vector3) -> *Model_Instance {
   instance := array_add(*model_instances);
   instance.model = model;
   instance.position = position;
+  if get_model(model).has_skeleton init_rest_pose(*instance.pose, get_model(model));
   return instance;
 }
 
 free_model_instances :: () {
+  for * model_instances free_pose(*it.pose);
   array_reset(*model_instances);
 }
 
@@ -91,7 +129,19 @@ draw_model_instances :: (r: *Renderer, view_projection: Matrix4) {
     if !model.gpu.resource continue;
 
     model_view_projection := view_projection * make_translation_matrix4(it.position);
-    draw_model_mesh(r, model.gpu, model_view_projection, *get_texture(model.texture).gpu);
+    texture := *get_texture(model.texture).gpu;
+
+    if !model.has_skeleton {
+      draw_model_mesh(r, model.gpu, model_view_projection, texture);
+      continue;
+    }
+
+    part_matrices := NewArray(model.parts.count, Matrix4, initialize = false,, temp);
+    compute_part_matrices(model, it.pose, part_matrices);
+
+    for part, part_index: model.parts {
+      draw_model_mesh_range(r, model.gpu, part.first_vertex, part.vertex_count, model_view_projection * part_matrices[part_index], texture);
+    }
   }
 }
 
@@ -110,7 +160,10 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
   defer array_reset(*uvs);
 
   loaded := false;
-  defer if !loaded array_reset(*model.vertices);
+  defer if !loaded {
+    array_reset(*model.vertices);
+    free_model_parts(model);
+  }
 
   rest := text;
   line_number := 0;
@@ -122,7 +175,16 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
     keyword, has_keyword := parse_token(*line);
     if !has_keyword continue;
 
-    if keyword == "v" {
+    if keyword == "o" {
+      name := trim(line);
+      if !name {
+        log_error("load_model_from_obj: \"%\" line %: part without a name.", file, line_number);
+        return false;
+      }
+
+      array_add(*model.parts, .{name = copy_string(name), first_vertex = xx model.vertices.count});
+
+    } else if keyword == "v" {
       p: [3] float;
       for 0..2 {
         value, ok := parse_float(*line);
@@ -165,11 +227,17 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
         return false;
       }
 
+      if !model.parts.count {
+        array_add(*model.parts, .{name = copy_string(UNNAMED_MODEL_PART), first_vertex = xx model.vertices.count});
+      }
+
       for i: int.[0, 2, 1] {
         c := corners[i];
         uv := ifx c.uv >= 0 then uvs[c.uv] else .[0, 0];
         array_add(*model.vertices, .{positions[c.position], uv});
       }
+
+      model.parts[model.parts.count - 1].vertex_count += 3;
     }
   }
 

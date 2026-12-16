@@ -18,6 +18,9 @@ Input  :: #import "Input";
 #load "game/assets/textures.jai";
 #load "game/assets/fonts.jai";
 #load "game/assets/models.jai";
+#load "game/assets/skeletons.jai";
+#load "game/assets/animations.jai";
+#load "game/animation.jai";
 
 WINDOW_TITLE :: "Isometric Fantasy Economic";
 
@@ -107,12 +110,16 @@ main :: () {
     if !load_all_models() return;
     defer free_all_models();
 
+    if !load_all_animations() return;
+    defer free_all_animations();
+
     if !upload_all_models(*renderer) return;
     defer destroy_all_gpu_models(*renderer);
 
     add_model_instance(.HELLO_WORLD_CUBE, tile_world_center(.{0, 0}));
     add_model_instance(.GRASS_DIRT_CUBE, tile_world_center(.{2, 2}));
-    add_model_instance(.CHARACTER, tile_world_center(.{4, 4}));
+    character := add_model_instance(.CHARACTER, tile_world_center(.{4, 4}));
+    play_animation(character, .WALK);
 
     defer free_model_instances();
 
@@ -174,6 +181,8 @@ main :: () {
         } else {
           isometric_camera_update(*main_camera, dt, xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT, camera_uses_mouse);
         }
+
+        update_animations(dt);
 
         if renderer_begin_frame(*renderer, CLEAR_COLOR) {
             defer renderer_end_frame(*renderer);
