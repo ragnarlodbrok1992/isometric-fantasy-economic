@@ -66,8 +66,6 @@ fps_counter_update :: (c: *Fps_Counter, dt: float64) {
   }
 }
 
-// Entities - game
-
 // Entry function
 main :: () {
     print("Hello from Isometric Fantasy Economic!\n");
