@@ -277,14 +277,15 @@ console_focus :: () {
 Console_Command :: struct {
   name: string;
   help: string;
-  run:  ();
+  run:  (args: string);
 }
 
 console_commands :: Console_Command.[
   .{"help", "lists the available commands", console_help},
+  .{"anim", "anim <name> | stop | reload: play, stop or reload animations", console_anim},
 ];
 
-console_help :: () {
+console_help :: (args: string) {
   console_log("Available commands:");
   for console_commands  console_log(tprint("  % - %", it.name, it.help));
 }
@@ -294,13 +295,37 @@ console_run :: (input: string) {
   while command.count && command[0] == #char " "  advance(*command);
   while command.count && command[command.count - 1] == #char " "  command.count -= 1;
 
+  name, args := command, "";
+  space := find_index_from_left(command, #char " ");
+  if space >= 0 {
+    name = slice(command, 0, space);
+    args = slice(command, space + 1, command.count - space - 1);
+  }
+
   for console_commands {
-    if it.name == command {
-      it.run();
+    if it.name == name {
+      forward := Console_Log_Forward.{context.logger, context.logger_data};
+      command_context := context;
+      command_context.logger = console_logger;
+      command_context.logger_data = *forward;
+      push_context command_context {
+        it.run(args);
+      }
       return;
     }
   }
   console_log("COMMAND NOT FOUND");
+}
+
+Console_Log_Forward :: struct {
+  logger: Logger;
+  data: *void;
+}
+
+console_logger :: (message: string, data: *void, info: Log_Info) {
+  forward := cast(*Console_Log_Forward) data;
+  console_log(trim_right(message, "\n"));
+  forward.logger(message, forward.data, info);
 }
 
 console_line :: (index: int) -> string {

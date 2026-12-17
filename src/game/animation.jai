@@ -145,3 +145,52 @@ update_animations :: (dt: float) {
     sample_animation(anim, it.animation_time, *it.pose);
   }
 }
+
+console_anim :: (args: string) {
+  rest := args;
+  word, has_word := parse_token(*rest);
+  if !has_word || !at_line_end(rest) {
+    console_log("usage: anim <name> | anim stop | anim reload");
+    console_log(tprint("animations: %", join(..enum_names(Animation_Id), ", ",, temp)));
+    return;
+  }
+
+  if word == "reload" {
+    failed := reload_all_animations();
+    if failed console_log(tprint("% animations(s) failed to reload and kept their old version.", failed));
+    return;
+  }
+
+  if word == "stop" {
+    stopped := 0;
+    for * model_instances {
+      if !it.animation_playing continue;
+      stop_animation(it);
+      stopped += 1;
+    }
+    console_log(tprint("Stopped % instance(s).", stopped));
+    return;
+  }
+
+  id, found := find_animation_id(word);
+  if !found {
+    console_log(tprint("No animation \"%\". Animations: %", word, join(..enum_names(Animation_Id), ", ",, temp)));
+    return;
+  }
+
+  started := 0;
+  for * model_instances {
+    if it.model != get_animation(id).model continue;
+    play_animation(it, id);
+    started += 1;
+  }
+  console_log(tprint("Playing % on % instance(s).", id, started));
+}
+
+find_animation_id :: (name: string) -> Animation_Id, bool {
+  values := enum_values_as_s64(Animation_Id);
+  for enum_names(Animation_Id) {
+    if equal_nocase(it, name) return cast(Animation_Id) values[it_index], true;
+  }
+  return .WALK, false;
+}

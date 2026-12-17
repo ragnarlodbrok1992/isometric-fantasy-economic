@@ -59,14 +59,41 @@ load_all_animations :: () -> bool {
       free_all_animations();
       return false;
     }
-
-    animated_parts := 0;
-    for track: it.part_tracks if track.count animated_parts += 1;
-    log("Animation % loaded: % s, %, % keys, % animated parts%.",
-        it.id, it.duration, ifx it.loop then "loop" else "once", it.key_count, animated_parts,
-        ifx it.root_offset_track.count then ", root offset" else "");
+    log_animation_loaded(it);
   }
   return true;
+}
+
+reload_all_animations :: () -> failed: int {
+  failed := 0;
+  for * animations {
+    fresh: Animation;
+    fresh.id = it.id;
+    fresh.file = it.file;
+    fresh.model = it.model;
+    if !load_animation(*fresh, assets_path(it.file)) {
+      failed += 1;
+      continue;
+    }
+
+    free_animation(it);
+    it.* = fresh;
+    log_animation_loaded(it);
+  }
+
+  for * model_instances {
+    if !it.animation_playing continue;
+    anim := get_animation(it.animation);
+    it.animation_time = min(it.animation_time, anim.duration);
+    sample_animation(anim, it.animation_time, *it.pose);
+  }
+  return failed;
+}
+
+log_animation_loaded :: (anim: *Animation) {
+  animated_parts := 0;
+  for anim.part_tracks if it.count animated_parts += 1;
+  log("Animation % loaded: % s, %, % keys, %animated parts%.", anim.id, anim.duration, ifx anim.loop then "loop" else "once", anim.key_count, animated_parts, ifx anim.root_offset_track.count then", root offset" else "");
 }
 
 free_all_animations :: () {

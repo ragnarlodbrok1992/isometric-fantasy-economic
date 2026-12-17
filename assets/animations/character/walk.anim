@@ -1,0 +1,41 @@
+# Walk cycle of the character: one full step with each leg.
+# Angles: X first, then Y, then Z, in degrees, in the parent's rest-pose axes.
+#   Legs hang along -Z: Y < 0 swings a thigh forward, Y > 0 back;
+#   a shin bends backward (knee) with Y > 0.
+#   Arms lie along +Y (left) and -Y (right) in the T-pose: X -80 lowers the left
+#   arm, X 80 the right one; then Y < 0 swings either arm forward.
+duration 1.0
+loop true
+
+# Left foot in front, right arm forward.
+key 0.0
+  root_offset  0 0 0
+  thigh_l      0 -25 0
+  thigh_r      0  25 0
+  shin_l       0   5 0
+  shin_r       0  20 0
+  upper_arm_l -80  20 0
+  upper_arm_r  80 -20 0
+  forearm_l    0 0 -15
+  forearm_r    0 0  15
+
+# Legs passing each other: the body is at its highest.
+key 0.25
+  root_offset  0 0 0.02
+
+# Right foot in front, left arm forward.
+key 0.5
+  root_offset  0 0 0
+  thigh_l      0  25 0
+  thigh_r      0 -25 0
+  shin_l       0  20 0
+  shin_r       0   5 0
+  upper_arm_l -80 -20 0
+  upper_arm_r  80  20 0
+
+key 0.75
+  root_offset  0 0 0.02
+
+# Back to the first key, so the loop is seamless.
+key 1.0
+  copy 0.0
