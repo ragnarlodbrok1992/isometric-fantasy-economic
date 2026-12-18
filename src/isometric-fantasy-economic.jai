@@ -188,6 +188,7 @@ main :: () {
         }
 
         update_animations(dt);
+        update_all_part_matrices();
 
         if renderer_begin_frame(*renderer, CLEAR_COLOR) {
             defer renderer_end_frame(*renderer);

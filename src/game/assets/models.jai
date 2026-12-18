@@ -28,6 +28,7 @@ Model :: struct {
   parts: [..] Model_Part;
   has_skeleton: bool;
   gpu: Vertex_Buffer;
+  bounds: Aabb;
 }
 
 Model_Part :: struct {
@@ -36,6 +37,12 @@ Model_Part :: struct {
   vertex_count: u32;
   parent: int = -1;
   pivot: Vector3;
+  bounds: Aabb;
+}
+
+Aabb :: struct {
+  min: Vector3;
+  max: Vector3;
 }
 
 UNNAMED_MODEL_PART :: "unnamed";
@@ -57,6 +64,8 @@ load_all_models :: () -> bool {
       return false;
     }
 
+    compute_model_bounds(it);
+
     skeleton := ifx it.has_skeleton then tprint("skeleton \"%\"", it.skeleton_file) else "no skeleton";
     log("Model % loaded: % triangles, % parts, %.",
         it.id, it.vertices.count / 3, it.parts.count, skeleton);
@@ -75,6 +84,26 @@ free_model_parts :: (model: *Model) {
   for model.parts free(it.name);
   array_reset(*model.parts);
   model.has_skeleton = false;
+}
+
+compute_model_bounds :: (model: *Model) {
+  model.bounds = aabb_from_vertices(model.vertices);
+  for * model.parts {
+    it.bounds = aabb_from_vertices(array_view(model.vertices, it.first_vertex, it.vertex_count));
+  }
+}
+
+aabb_from_vertices :: (vertices: [] Vertex_Model) -> Aabb {
+  if !vertices.count return .{};
+
+  first := vertices[0].position;
+  box := Aabb.{.{first[0], first[1], first[2]}, .{first[0], first[1], first[2]}};
+  for vertices {
+    p := Vector3.{it.position[0], it.position[1], it.position[2]};
+    box.min = min(box.min, p);
+    box.max = max(box.max, p);
+  }
+  return box;
 }
 
 upload_all_models :: (r: *Renderer) -> bool {
@@ -106,6 +135,8 @@ Model_Instance :: struct {
   animation_time: float;
   animation_speed := 1.0;
   animation_playing: bool;
+
+  part_matrices: [..] Matrix4;
 }
 
 model_instances: [..] Model_Instance;
@@ -115,12 +146,28 @@ add_model_instance :: (model: Model_Id, position: Vector3) -> *Model_Instance {
   instance.model = model;
   instance.position = position;
   if get_model(model).has_skeleton init_rest_pose(*instance.pose, get_model(model));
+  update_part_matrices(instance);
   return instance;
 }
 
 free_model_instances :: () {
-  for * model_instances free_pose(*it.pose);
+  for * model_instances {
+    free_pose(*it.pose);
+    array_reset(*it.part_matrices);
+  }
   array_reset(*model_instances);
+}
+
+update_part_matrices :: (instance: *Model_Instance) {
+  model := get_model(instance.model);
+  if !model.has_skeleton return;
+
+  array_resize(*instance.part_matrices, model.parts.count, initialize = false);
+  compute_part_matrices(model, instance.pose, instance.part_matrices);
+}
+
+update_all_part_matrices :: () {
+  for * model_instances update_part_matrices(it);
 }
 
 draw_model_instances :: (r: *Renderer, view_projection: Matrix4) {
@@ -131,16 +178,13 @@ draw_model_instances :: (r: *Renderer, view_projection: Matrix4) {
     model_view_projection := view_projection * make_translation_matrix4(it.position);
     texture := *get_texture(model.texture).gpu;
 
-    if !model.has_skeleton {
+    if !model.has_skeleton || it.part_matrices.count != model.parts.count {
       draw_model_mesh(r, model.gpu, model_view_projection, texture);
       continue;
     }
 
-    part_matrices := NewArray(model.parts.count, Matrix4, initialize = false,, temp);
-    compute_part_matrices(model, it.pose, part_matrices);
-
     for part, part_index: model.parts {
-      draw_model_mesh_range(r, model.gpu, part.first_vertex, part.vertex_count, model_view_projection * part_matrices[part_index], texture);
+      draw_model_mesh_range(r, model.gpu, part.first_vertex, part.vertex_count, model_view_projection * it.part_matrices[part_index], texture);
     }
   }
 }
