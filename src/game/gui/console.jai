@@ -283,6 +283,7 @@ Console_Command :: struct {
 console_commands :: Console_Command.[
   .{"help", "lists the available commands", console_help},
   .{"anim", "anim <name> | stop | reload: play, stop or reload animations", console_anim},
+  .{"exit", "stops the engine and quits", console_exit}
 ];
 
 console_help :: (args: string) {

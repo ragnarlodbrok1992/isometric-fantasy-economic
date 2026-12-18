@@ -7,7 +7,7 @@ GLYPH_PADDING :: 1;
 
 fonts := Font.[
   .{id = .UI,      file = "fonts/ShareTechMono-Regular.ttf", pixel_height = 20},
-  .{id = .CONSOLE, file = "fonts/ProggyClean.ttf",           pixel_height = 13},
+  .{id = .CONSOLE, file = "fonts/ProggyClean.ttf",           pixel_height = 20},
 ];
 
 Font_Id :: enum {

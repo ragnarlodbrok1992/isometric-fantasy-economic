@@ -29,6 +29,12 @@ WINDOW_HANDLE : HWND;
 WINDOW_WIDTH  : s32 = 1920;
 WINDOW_HEIGHT : s32 = 1080;
 
+QUIT_ENGINE := false;
+
+console_exit :: (args: string) {
+  QUIT_ENGINE = true;
+}
+
 window_centered_position :: (client_width: s32, client_height: s32) -> x: int, y: int {
   work: RECT;
   if !SystemParametersInfoW(SPI_GETWORKAREA, 0, *work, 0) return -1, -1;
@@ -135,10 +141,9 @@ main :: () {
     // Running the engine
     init_ok = true;
     last_time := seconds_since_init();
-    quit_engine := false;
     fps: Fps_Counter;
 
-    while !quit_engine {
+    while !QUIT_ENGINE {
         reset_temporary_storage();
         Input.update_window_events();
 
@@ -157,9 +162,9 @@ main :: () {
 
         console_update_keyboard(dt, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
         for Input.events_this_frame {
-            if it.type == .QUIT then quit_engine = true;
+            if it.type == .QUIT then QUIT_ENGINE = true;
             if it.type != .KEYBOARD || console_has_keyboard() continue;
-            if it.key_code == .ESCAPE && it.key_pressed  quit_engine = true;
+            if it.key_code == .ESCAPE && it.key_pressed  QUIT_ENGINE = true;
             if it.key_code == .F1 && it.key_pressed && !it.repeat ui_open_main_window(xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
         }
 
