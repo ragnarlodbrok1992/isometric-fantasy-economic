@@ -1,9 +1,4 @@
 # Walk cycle of the character: one full step with each leg.
-# Angles: X first, then Y, then Z, in degrees, in the parent's rest-pose axes.
-#   Legs hang along -Z: Y < 0 swings a thigh forward, Y > 0 back;
-#   a shin bends backward (knee) with Y > 0.
-#   Arms lie along +Y (left) and -Y (right) in the T-pose: X -80 lowers the left
-#   arm, X 80 the right one; then Y < 0 swings either arm forward.
 duration 1.0
 loop true
 

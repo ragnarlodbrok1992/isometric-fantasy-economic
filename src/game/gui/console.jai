@@ -75,7 +75,7 @@ console_update_keyboard :: (dt: float, screen_width: float, screen_height: float
 
   for Input.events_this_frame {
     if it.type == .TEXT_INPUT {
-      if it.utf32 == #char "`" && !console_has_keyboard() {
+      if it.utf32 == #char "`" {
         if console_open {
           console_open = false;
         } else {

@@ -101,22 +101,43 @@ camera_view_projection :: (c: Camera, aspect: float) -> Matrix4 {
   return camera_projection(c, aspect) * camera_view(c);
 }
 
+screen_to_ray :: (view_projection: Matrix4, x: float, y: float, screen_w: float, screen_h: float) -> origin: Vector3, direction: Vector3, ok: bool {
+  if screen_w <= 0 || screen_h <= 0 return .{}, .{}, false;
+
+  ok, inverse_vp := inverse(view_projection);
+  if !ok return .{}, .{}, false;
+
+  ndc_x := 2 * x / screen_w - 1;
+  ndc_y := 1 - 2 * y / screen_h;
+
+  near_point := unproject(inverse_vp, ndc_x, ndc_y, 0);
+  far_point := unproject(inverse_vp, ndc_x, ndc_y, 1);
+  return near_point, far_point - near_point, true;
+}
+
+active_screen_to_ray :: (x: float, y: float, screen_w: float, screen_h: float) -> origin: Vector3, direction: Vector3, ok: bool {
+  if screen_w <= 0 || screen_h <= 0 return .{}, .{}, false;
+  origin, direction, ok := screen_to_ray(active_view_projection(screen_w / screen_h), x, y, screen_w, screen_h);
+  return origin, direction, ok;
+}
+
+ray_hit_ground :: (origin: Vector3, direction: Vector3) -> point: Vector3, t: float, ok: bool {
+  if abs(direction.z) < 0.0001 return .{}, 0, false;
+
+  t := -origin.z / direction.z;
+  if t < 0 return .{}, 0, false;
+
+  return origin + direction * t, t, true;
+}
+
 camera_screen_to_ground :: (c: Camera, x: float, y: float, screen_w: float, screen_h: float) -> Vector3, bool {
- if screen_w <= 0 || screen_h <= 0 return .{}, false;
+  if screen_w <= 0 || screen_h <= 0 return .{}, false;
 
- ok, inverse_vp := inverse(camera_view_projection(c, screen_w / screen_h));
- if !ok return .{}, false;
+  origin, direction, ok := screen_to_ray(camera_view_projection(c, screen_w / screen_h), x, y, screen_w, screen_h);
+  if !ok return .{}, false;
 
- ndc_x := 2 * x / screen_w - 1;
- ndc_y := 1 - 2 * y / screen_h;
-
- ray_start := unproject(inverse_vp, ndc_x, ndc_y, 0);
- ray_end := unproject(inverse_vp, ndc_x, ndc_y, 1);
- ray := ray_end - ray_start;
- if abs(ray.z) < 0.0001 return .{}, false;
-
- t := -ray_start.z / ray.z;
- return ray_start + ray * t, true;
+  point, t, hit := ray_hit_ground(origin, direction);
+  return point, hit;
 }
 
 WORLD_UP :: Vector3.{0, 0, 1};

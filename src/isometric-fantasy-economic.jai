@@ -11,6 +11,7 @@ Input  :: #import "Input";
 
 #load "game/camera.jai";
 #load "game/tiles.jai";
+#load "game/selection.jai";
 #load "game/gui/hud.jai";
 #load "game/gui/ui.jai";
 #load "game/gui/console.jai";
@@ -171,6 +172,7 @@ main :: () {
         console_update_mouse(xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT);
         ui_update(xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT, console_has_mouse());
         camera_uses_mouse := !ui_has_mouse && !console_has_mouse();
+        selection_update(xx mouse_x, xx mouse_y, xx WINDOW_WIDTH, xx WINDOW_HEIGHT, !camera_uses_mouse);
 
         camera_handle_mode_switch();
 

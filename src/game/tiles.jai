@@ -43,6 +43,7 @@ add_tile :: (grid_pos: Vec2i, texture: Texture_Id) -> *Tile {
   tile.id = cast(u32) (tiles.count - 1);
   tile.grid_pos = grid_pos;
   tile.texture = texture;
+  tile_grid_dirty = true;
   return tile;
 }
 
@@ -63,6 +64,54 @@ create_test_tiles :: () {
 
 free_tiles :: () {
   array_reset(*tiles);
+  array_reset(*tile_grid);
+  tile_grid_min = .{};
+  tile_grid_size = .{};
+  tile_grid_dirty = false;
+}
+
+// Index into `tiles` of the tile in `grid_pos`, or -1 if that cell is empty.
+// Looks it up in `tile_grid`, which is rebuilt here after tiles were added.
+tile_index_at :: (grid_pos: Vec2i) -> int {
+  if tile_grid_dirty rebuild_tile_grid();
+
+  local := grid_pos - tile_grid_min;
+  if local.x < 0 || local.y < 0 || local.x >= tile_grid_size.x || local.y >= tile_grid_size.y return -1;
+
+  return tile_grid[local.y * tile_grid_size.x + local.x];
+}
+
+// A 2D array of tile indices (-1 = empty) covering the box around all tiles.
+tile_grid: [..] s32;
+tile_grid_min: Vec2i;
+tile_grid_size: Vec2i;
+tile_grid_dirty: bool;
+
+rebuild_tile_grid :: () {
+  tile_grid_dirty = false;
+  array_reset(*tile_grid);
+  tile_grid_min = .{};
+  tile_grid_size = .{};
+  if !tiles.count return;
+
+  lo := tiles[0].grid_pos;
+  hi := lo;
+  for tiles {
+    lo.x = min(lo.x, it.grid_pos.x);
+    lo.y = min(lo.y, it.grid_pos.y);
+    hi.x = max(hi.x, it.grid_pos.x);
+    hi.y = max(hi.y, it.grid_pos.y);
+  }
+
+  tile_grid_min = lo;
+  tile_grid_size = hi - lo + .{1, 1};
+  array_resize(*tile_grid, tile_grid_size.x * tile_grid_size.y, initialize = false);
+  for * tile_grid it.* = -1;
+
+  for tiles {
+    local := it.grid_pos - lo;
+    tile_grid[local.y * tile_grid_size.x + local.x] = cast(s32) it_index;
+  }
 }
 
 create_tile_meshes :: (r: *Renderer) -> bool {
