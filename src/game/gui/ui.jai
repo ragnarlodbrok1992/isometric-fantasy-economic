@@ -113,6 +113,11 @@ ui_open_main_window :: (screen_width: float, screen_height: float) {
     return tprint("Yaw: % deg  Pitch: % deg", ui_float_text(yaw / DEGREES), ui_float_text(pitch / DEGREES));
   });
 
+  ui_window_add_label(*w, () -> string { return selection_label(0); });
+  ui_window_add_label(*w, () -> string { return selection_label(1); });
+  ui_window_add_label(*w, () -> string { return selection_label(2); });
+  ui_window_add_label(*w, () -> string { return selection_label(3); });
+
   array_add(*ui_windows, w);
 }
 

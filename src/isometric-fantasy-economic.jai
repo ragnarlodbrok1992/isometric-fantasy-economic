@@ -134,6 +134,9 @@ main :: () {
     if !ui_init(*renderer) return;
     defer ui_shutdown(*renderer);
 
+    if !selection_init(*renderer) return;
+    defer selection_shutdown(*renderer);
+
     if !console_init(*renderer) return;
     defer console_shutdown(*renderer);
     console_log("Console ready. Type 'help' for the list of commands.");
@@ -200,6 +203,7 @@ main :: () {
 
             draw_tiles(*renderer, view_projection);
             draw_model_instances(*renderer, view_projection);
+            draw_selection(*renderer, view_projection);
             draw_compass(*renderer, active_view());
             draw_ui(*renderer);
 

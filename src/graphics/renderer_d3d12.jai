@@ -28,6 +28,7 @@ Pipeline :: struct {
     root_constant_count: u32;
     uses_texture: bool;
     texture_root_index: u32;
+    lines: bool;
 }
 
 Blend_Mode :: enum u8 {
@@ -244,9 +245,12 @@ renderer_end_frame :: (r: *Renderer) {
 // Part 3: resources and draw calls (used by rendering.jai, API-neutral signatures)
 // ---------------------------------------------------------------------------
 
-renderer_create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32 = 0, blend := Blend_Mode.OPAQUE, uses_texture := false, depth_test := false) -> Pipeline, bool {
+renderer_create_pipeline :: (r: *Renderer,
+                             shader_source: string, layout: [] Vertex_Attribute,
+                             root_constant_count: u32 = 0, blend := Blend_Mode.OPAQUE, uses_texture := false, depth_test := false, lines := false)
+                             -> Pipeline, bool {
     p: Pipeline;
-    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, blend, depth_test, *p) {
+    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, blend, depth_test, lines, *p) {
         release_pipeline(*p);
         return .{}, false;
     }
@@ -353,7 +357,7 @@ renderer_draw_range :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, first_vert
       ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(r.cmd, p.texture_root_index, texture.gpu_handle);
     }
 
-    ID3D12GraphicsCommandList_IASetPrimitiveTopology(r.cmd, .TRIANGLELIST);
+    ID3D12GraphicsCommandList_IASetPrimitiveTopology(r.cmd, ifx p.lines then .LINELIST else .TRIANGLELIST);
     ID3D12GraphicsCommandList_IASetVertexBuffers    (r.cmd, 0, 1, *view);
     ID3D12GraphicsCommandList_DrawInstanced         (r.cmd, vertex_count, 1, first_vertex, 0);
 }
@@ -643,7 +647,10 @@ init_render_context :: (r: *Renderer) -> bool {
     return true;
 }
 
-create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attribute, root_constant_count: u32, uses_texture: bool, blend: Blend_Mode, depth_test: bool, p: *Pipeline) -> bool {
+create_pipeline :: (r: *Renderer,
+                    shader_source: string, layout: [] Vertex_Attribute,
+                    root_constant_count: u32, uses_texture: bool, blend: Blend_Mode, depth_test: bool, lines: bool,
+                    p: *Pipeline) -> bool {
     log("create_pipeline...");
     // A root signature holds at most 64 32-bit values in total.
     #if ASSERT_ON_FAIL assert(root_constant_count <= 64, "create_pipeline: too many root constants (%).", root_constant_count);
@@ -706,6 +713,7 @@ create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attri
 
     p.root_constant_count = root_constant_count;
     p.uses_texture = uses_texture;
+    p.lines = lines;
 
     signature: *ID3DBlob;
     error:     *ID3DBlob;
@@ -751,7 +759,7 @@ create_pipeline :: (r: *Renderer, shader_source: string, layout: [] Vertex_Attri
     de.InputLayout.pInputElementDescs = input_elements.data;
     de.InputLayout.NumElements        = xx input_elements.count;
 
-    de.PrimitiveTopologyType = .TRIANGLE;
+    de.PrimitiveTopologyType = ifx lines then .LINE else .TRIANGLE;
     de.IBStripCutValue       = .DISABLED;
 
     de.BlendState.AlphaToCoverageEnable  = .FALSE;

@@ -63,6 +63,8 @@ rendering_init :: (r: *Renderer) -> bool {
     if !ok return false;
     world_texture_pipeline, ok = renderer_create_pipeline(r, WORLD_TEXTURE_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, uses_texture = true, depth_test = true);
     if !ok return false;
+    world_lines_pipeline, ok = renderer_create_pipeline(r, WORLD_SHADER_HLSL, VERTEX_WORLD_LAYOUT, root_constant_count = 16, lines = true);
+    if !ok return false;
     model_uv_pipeline, ok = renderer_create_pipeline(r, MODEL_UV_SHADER_HLSL, VERTEX_MODEL_LAYOUT, root_constant_count = 16, depth_test = true);
     if !ok return false;
     model_texture_pipeline, ok = renderer_create_pipeline(r, MODEL_TEXTURE_SHADER_HLSL, VERTEX_MODEL_LAYOUT, root_constant_count = 16, uses_texture = true, depth_test = true);
@@ -81,10 +83,14 @@ rendering_shutdown :: (r: *Renderer) {
   array_reset(*text_vertices);
   renderer_destroy_dynamic_vertex_buffer(r, *text_buffer);
   renderer_destroy_pipeline(r, *text_pipeline);
+
   renderer_destroy_pipeline(r, *model_texture_pipeline);
   renderer_destroy_pipeline(r, *model_uv_pipeline);
+
   renderer_destroy_pipeline(r, *world_texture_pipeline);
   renderer_destroy_pipeline(r, *world_pipeline);
+  renderer_destroy_pipeline(r, *world_lines_pipeline);
+
   renderer_destroy_pipeline(r, *ndc_alpha_pipeline);
   renderer_destroy_pipeline(r, *ndc_pipeline);
 }
@@ -138,6 +144,10 @@ draw_model_mesh :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4, t
 
 draw_model_mesh_range :: (r: *Renderer, vb: Vertex_Buffer, first_vertex: u32, vertex_count: u32, view_projection: Matrix4, texture: *Gpu_Texture) {
   renderer_draw_range(r, model_texture_pipeline, vb, first_vertex, vertex_count, view_projection.floats, texture);
+}
+
+draw_world_lines :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4) {
+  renderer_draw(r, world_lines_pipeline, vb, view_projection.floats);
 }
 
 draw_text_vertices :: (r: *Renderer, vb: Vertex_Buffer, atlas: *Gpu_Texture) {
@@ -222,10 +232,14 @@ text_flush :: (r: *Renderer) {
 
 ndc_pipeline: Pipeline;
 ndc_alpha_pipeline: Pipeline;
+
 world_pipeline: Pipeline;
 world_texture_pipeline: Pipeline;
+world_lines_pipeline: Pipeline;
+
 model_uv_pipeline: Pipeline;
 model_texture_pipeline: Pipeline;
+
 text_pipeline: Pipeline;
 
 text_buffer: Dynamic_Vertex_Buffer;
