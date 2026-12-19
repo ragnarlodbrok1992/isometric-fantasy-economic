@@ -12,7 +12,7 @@ from typing import TypeVar
 # Blender doesn't put the script's folder on the import path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from data.character import PARTS, TEXTURE_WIDTH, TEXTURE_HEIGHT, Part
+from data.character import PARTS, TEXTURE_WIDTH, TEXTURE_HEIGHT, Part, atlas_rotated
 
 OUTPUT_DIRECTORY = "models"
 ASSETS_DIRECTORY = Path(__file__).resolve().parent.parent
@@ -127,7 +127,10 @@ def cross(a: Vector, b: Vector) -> Vector:
     return Vector((a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x))
 
 def atlas_uv(part: Part, u: float, v: float) -> UV:
-    # u, v are 0..1 inside the part's rectangle, v = 0 at its top edge.
+    # u is 0..1 around the part, v is 0..1 from its start to its end. Parts that
+    # point up use their rectangle rotated 180 degrees (see data/character.py).
+    if atlas_rotated(part):
+        u, v = 1.0 - u, 1.0 - v
     rect = part.atlas
     inset_u = 0.5 / TEXTURE_WIDTH
     inset_v = 0.5 / TEXTURE_HEIGHT

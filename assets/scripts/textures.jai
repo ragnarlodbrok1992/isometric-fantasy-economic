@@ -222,7 +222,10 @@ generate_character_textures :: (out_dir: string) {
     img := make_image(CHARACTER_TEXTURE_SIZE, CHARACTER_TEXTURE_SIZE);
     defer free_image(*img);
     generate_checker(*img, cell = 8, a = .{0, 0, 0}, b = .{255, 0, 255});
-    for parts paint_character_debug(*img, it, it_index);
+    for parts {
+      paint_character_debug(*img, it, it_index);
+      if character_part_rotated(it) rotate_rect_180(*img, it.rect);
+    }
     save_png(img, tprint("%/character_debug.png", out_dir));
   }
 
@@ -231,8 +234,35 @@ generate_character_textures :: (out_dir: string) {
     img := make_image(CHARACTER_TEXTURE_SIZE, CHARACTER_TEXTURE_SIZE);
     defer free_image(*img);
     generate_checker(*img, cell = 8, a = .{0, 0, 0}, b = .{255, 0, 255});
-    for parts paint_character_part(*img, it, seed = cast(u64) (100 + it_index));
+    for parts {
+      paint_character_part(*img, it, seed = cast(u64) (100 + it_index));
+      if character_part_rotated(it) rotate_rect_180(*img, it.rect);
+    }
     save_png(img, tprint("%/character.png", out_dir));
+  }
+}
+
+// Parts that point up (`end` above `start`). Their rectangle holds the part rotated
+// 180 degrees, so the image shows it upright (atlas_rotated in data/character.py
+// must list the same parts). They are painted like the others, from `start` at the
+// top, and then turned.
+CHARACTER_ROTATED_KINDS :: string.["pelvis", "torso", "neck", "head"];
+
+character_part_rotated :: (part: Character_Part) -> bool {
+  for CHARACTER_ROTATED_KINDS if part.kind == it return true;
+  return false;
+}
+
+// Turns the pixels inside `r` by 180 degrees.
+rotate_rect_180 :: (img: *Image, r: Rect) {
+  count := r.w * r.h;
+  for 0..count / 2 - 1 {
+    other := count - 1 - it;
+    a := ((r.y + it / r.w) * img.width + r.x + it % r.w) * 3;
+    b := ((r.y + other / r.w) * img.width + r.x + other % r.w) * 3;
+    for channel: 0..2 {
+      img.pixels[a + channel], img.pixels[b + channel] = img.pixels[b + channel], img.pixels[a + channel];
+    }
   }
 }
 
@@ -331,12 +361,12 @@ load_character_parts :: (file: string) -> [..] Character_Part, bool {
   return parts, true;
 }
 
-// Inside a part's rectangle (see data/character.py):
+// Painting inside a part's rectangle (see data/character.py):
 //   - the top edge is the part's `start`, the bottom edge its `end`: t = 0..1,
 //   - u = 0..1 goes around: back, side, front (u = 0.5), other side, back,
 //   - the caps take their colors from the top and bottom rows.
-// The start of the pelvis, torso, neck and head is their lower end, so those
-// rectangles hold the part upside down. The other side at u = 0.25 is
+// The start of the pelvis, torso, neck and head is their lower end, so they are
+// painted upside down and then turned (CHARACTER_ROTATED_KINDS). The other side at u = 0.25 is
 // axis x front, which differs between the left and right parts: keep colors
 // symmetric around u = 0.5.
 paint_character_debug :: (img: *Image, part: Character_Part, index: int) {
@@ -444,8 +474,8 @@ character_color :: (part: Character_Part, x: int, y: int) -> RGB, int {
   return .{255, 0, 255}, 0;
 }
 
-// The head's rectangle runs from the chin (t = 0) to the crown (t = 1), with the
-// face in the middle (u = 0.5), so in the image the face is upside down.
+// The head is painted from the chin (t = 0) to the crown (t = 1), with the face in
+// the middle (u = 0.5); the rectangle is then turned so the face is upright.
 head_color :: (u: float, t: float, w: int, h: int) -> RGB, int {
   fx := (u - 0.5) * w;  // Pixels from the middle of the face; + is the side at u > 0.5.
   fy := t * h;          // Pixels up from the chin.

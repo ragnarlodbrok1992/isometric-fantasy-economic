@@ -22,6 +22,10 @@
 #   - u goes around the part: back (left edge) -> side -> front (middle)
 #     -> other side -> back (right edge),
 #   - the caps reuse the top and bottom rows of the rectangle.
+# Parts that point up (`end` above `start`: pelvis, torso, neck, head) have their
+# rectangle rotated 180 degrees (see atlas_rotated). That way every part in the
+# image is seen from outside with its upper end at the top, as if the character
+# stood with the arms hanging down: a texture can be painted the way it looks.
 
 from dataclasses import dataclass, replace
 
@@ -54,6 +58,10 @@ class Part:
     atlas: AtlasRect
     squareness: float = 2.0
     floor: float | None = None
+
+def atlas_rotated(part: Part) -> bool:
+    # assets/scripts/textures.jai has the same list in CHARACTER_ROTATED_KINDS.
+    return part.end[2] > part.start[2]
 
 TEXTURE_WIDTH = 512
 TEXTURE_HEIGHT = 512
