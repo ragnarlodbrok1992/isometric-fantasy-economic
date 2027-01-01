@@ -7,6 +7,7 @@ Input  :: #import "Input";
 #load "graphics/renderer_d3d12.jai";
 #load "graphics/shaders.jai";
 #load "graphics/rendering.jai";
+#load "graphics/lighting.jai";
 #load "graphics/graphics_entities.jai";
 
 #load "game/camera.jai";
@@ -128,6 +129,8 @@ main :: () {
 
     defer free_model_instances();
 
+    add_point_light(.{4.2, 2.2, 1.0}, 3.0, .{2.2, 1.1, 0.35});
+
     if !compass_init(*renderer) return;
     defer compass_shutdown(*renderer);
 
@@ -201,6 +204,7 @@ main :: () {
             aspect := cast(float) WINDOW_WIDTH / max(WINDOW_HEIGHT, 1);
             view_projection := active_view_projection(aspect);
 
+            upload_lighting(*renderer);
             draw_tiles(*renderer, view_projection);
             draw_model_instances(*renderer, view_projection);
             draw_selection(*renderer, view_projection);

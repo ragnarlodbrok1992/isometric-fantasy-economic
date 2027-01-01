@@ -100,6 +100,50 @@ float4 PSMain(PSInput input) : SV_TARGET
 }
 DONE;
 
+LIGHTING_HLSL :: #string DONE
+
+#define MAX_POINT_LIGHTS 16
+
+struct Point_Light
+{
+  float3 position;
+  float radius;
+  float3 color;
+  float pad;
+};
+
+cbuffer Lighting : register(b1)
+{
+  float3 to_sun;
+  uint point_light_count;
+  float3 sun_color;
+  float pad0;
+  float3 sky_color;
+  float pad1;
+  float3 ground_color;
+  float pad2;
+
+  Point_Light point_lights[MAX_POINT_LIGHTS];
+};
+
+float3 light_at(float3 position, float3 normal)
+{
+  float3 light = lerp(ground_color, sky_color, normal.z * 0.5 + 0.5);
+
+  light += sun_color * saturate(dot(normal, to_sun));
+
+  for (uint i = 0; i < point_light_count; i++) {
+    float3 to_light = point_lights[i].position - position;
+    float distance = length(to_light);
+    float falloff = saturate(1.0 - distance / point_lights[i].radius);
+    light += point_lights[i].color * falloff * falloff * saturate(dot(normal, to_light / max(distance, 0.0001)));
+  }
+  
+  return light;
+}
+
+DONE;
+
 WORLD_TEXTURE_SHADER_HLSL :: #string DONE
 
 #define TEXTURE_WORLD_SIZE 1.0
@@ -122,6 +166,7 @@ struct PSInput
 {
   float4 position : SV_POSITION;
   float2 uv : TEXCOORD0;
+  float3 world_position: TEXCOORD1;
 };
 
 PSInput VSMain(VSInput input)
@@ -131,13 +176,16 @@ PSInput VSMain(VSInput input)
 
   // Flipping Y so the image isn't mirrored
   result.uv = float2(input.position.x, -input.position.y) / TEXTURE_WORLD_SIZE;
+  result.world_position = input.position;
 
   return result;
 }
 
 float4 PSMain(PSInput input) : SV_TARGET
 {
-  return tile_texture.Sample(tile_sampler, input.uv);
+  float4 albedo = tile_texture.Sample(tile_sampler, input.uv);
+  float3 light = light_at(input.world_position, float3(0, 0, 1));
+  return float4(albedo.rgb * light, albedo.a);
 }
 
 DONE;

@@ -15,6 +15,7 @@ RTV_FORMAT                 :: DXGI_FORMAT.R8G8B8A8_UNORM_SRGB;
 DSV_FORMAT                 :: DXGI_FORMAT.D32_FLOAT;
 DEPTH_CLEAR_VALUE          :: 1.0;
 MAX_SRV_DESCRIPTORS        : u32 : 64;
+FRAME_CONSTANTS_SIZE       : u32 : 4096; // Multiple of 256!
 
 Renderer_Config :: struct {
     vsync: bool = false;
@@ -28,6 +29,8 @@ Pipeline :: struct {
     root_constant_count: u32;
     uses_texture: bool;
     texture_root_index: u32;
+    uses_frame_constants: bool;
+    frame_constants_root_index: u32;
     lines: bool;
 }
 
@@ -120,6 +123,11 @@ Renderer :: struct {
     srv_heap_inc_size: u32;
     srv_count: u32;
 
+    // Shader constants shared by every draw of a frame (register b1), one copy per frame slot
+    frame_constants: [FRAME_COUNT] *ID3D12Resource;
+    frame_constants_mapped: [FRAME_COUNT] *u8;
+    frame_constants_frame: u64;
+
     // Valid between renderer_begin_frame and renderer_end_frame
     cmd: *ID3D12GraphicsCommandList;
 }
@@ -138,7 +146,8 @@ renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, config := R
        && init_device(r)
        && init_render_context(r)
        && init_command_encoder(r)
-       && init_srv_heap(r);
+       && init_srv_heap(r)
+       && init_frame_constants(r);
 
     if !ok renderer_shutdown(r);
     return ok;
@@ -147,6 +156,7 @@ renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, config := R
 // Safe to call after a partial init: every release checks for null.
 renderer_shutdown :: (r: *Renderer) {
     queue_wait_idle(r);
+    deinit_frame_constants(r);
     deinit_srv_heap(r);
     deinit_command_encoder(r);
     deinit_render_context(r);
@@ -247,10 +257,10 @@ renderer_end_frame :: (r: *Renderer) {
 
 renderer_create_pipeline :: (r: *Renderer,
                              shader_source: string, layout: [] Vertex_Attribute,
-                             root_constant_count: u32 = 0, blend := Blend_Mode.OPAQUE, uses_texture := false, depth_test := false, lines := false)
+                             root_constant_count: u32 = 0, blend := Blend_Mode.OPAQUE, uses_texture := false, depth_test := false, lines := false, uses_frame_constants := false)
                              -> Pipeline, bool {
     p: Pipeline;
-    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, blend, depth_test, lines, *p) {
+    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, blend, depth_test, lines, uses_frame_constants, *p) {
         release_pipeline(*p);
         return .{}, false;
     }
@@ -317,6 +327,17 @@ renderer_write_dynamic_vertices :: (r: *Renderer, dvb: *Dynamic_Vertex_Buffer, d
   return vb;
 }
 
+renderer_set_frame_constants :: (r: *Renderer, data: *void, size: s64) {
+  assert(r.cmd != null, "renderer_set_frame_constants called outside begin/end frame.");
+  assert(size <= FRAME_CONSTANTS_SIZE, "renderer_set_frame_constants: % bytes, the buffer holds %.", size, FRAME_CONSTANTS_SIZE);
+
+  frame := r.submit_counter + 1;
+  assert(r.frame_constants_frame != frame, "renderer_set_frame_constants: called twice in one frame.");
+  r.frame_constants_frame = frame;
+
+  memcpy(r.frame_constants_mapped[r.active_frame_index], data, size);
+}
+
 // Requires tightly packed RGBA8 and cannot be called during a frame
 renderer_create_texture :: (r: *Renderer, pixels: *u8, width: u32, height: u32) -> Gpu_Texture, bool {
   t: Gpu_Texture;
@@ -357,6 +378,12 @@ renderer_draw_range :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, first_vert
       ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(r.cmd, p.texture_root_index, texture.gpu_handle);
     }
 
+    if p.uses_frame_constants {
+      assert(r.frame_constants_frame == r.submit_counter + 1, "renderer_draw: call renderer_set_frame_constants first in every frame.");
+      address := ID3D12Resource_GetGPUVirtualAddress(r.frame_constants[r.active_frame_index]);
+      ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(r.cmd, p.frame_constants_root_index, address);
+    }
+    
     ID3D12GraphicsCommandList_IASetPrimitiveTopology(r.cmd, ifx p.lines then .LINELIST else .TRIANGLELIST);
     ID3D12GraphicsCommandList_IASetVertexBuffers    (r.cmd, 0, 1, *view);
     ID3D12GraphicsCommandList_DrawInstanced         (r.cmd, vertex_count, 1, first_vertex, 0);
@@ -649,13 +676,13 @@ init_render_context :: (r: *Renderer) -> bool {
 
 create_pipeline :: (r: *Renderer,
                     shader_source: string, layout: [] Vertex_Attribute,
-                    root_constant_count: u32, uses_texture: bool, blend: Blend_Mode, depth_test: bool, lines: bool,
+                    root_constant_count: u32, uses_texture: bool, blend: Blend_Mode, depth_test: bool, lines: bool, uses_frame_constants: bool,
                     p: *Pipeline) -> bool {
     log("create_pipeline...");
     // A root signature holds at most 64 32-bit values in total.
     #if ASSERT_ON_FAIL assert(root_constant_count <= 64, "create_pipeline: too many root constants (%).", root_constant_count);
 
-    root_parameters: [2] D3D12_ROOT_PARAMETER;
+    root_parameters: [3] D3D12_ROOT_PARAMETER;
     num_parameters: u32 = 0;
 
     if root_constant_count > 0 {
@@ -682,6 +709,16 @@ create_pipeline :: (r: *Renderer,
       param.DescriptorTable.NumDescriptorRanges = 1;
       param.DescriptorTable.pDescriptorRanges = *texture_range;
       param.ShaderVisibility = .PIXEL;
+      num_parameters += 1;
+    }
+
+    if uses_frame_constants {
+      p.frame_constants_root_index = num_parameters;
+      param := *root_parameters[num_parameters];
+      param.ParameterType = .CBV;
+      param.Descriptor.ShaderRegister = 1;
+      param.Descriptor.RegisterSpace = 0;
+      param.ShaderVisibility = .ALL;
       num_parameters += 1;
     }
 
@@ -713,6 +750,7 @@ create_pipeline :: (r: *Renderer,
 
     p.root_constant_count = root_constant_count;
     p.uses_texture = uses_texture;
+    p.uses_frame_constants = uses_frame_constants;
     p.lines = lines;
 
     signature: *ID3DBlob;
@@ -944,6 +982,25 @@ allocate_srv_slot :: (r: *Renderer) -> index: u32, cpu: D3D12_CPU_DESCRIPTOR_HAN
   cpu_handle.ptr += offset;
   gpu_handle.ptr += offset;
   return slot, cpu_handle, gpu_handle, true;
+}
+
+init_frame_constants :: (r: *Renderer) -> bool {
+  for i: 0..FRAME_COUNT - 1 {
+    if !create_upload_buffer(r, FRAME_CONSTANTS_SIZE, *r.frame_constants[i]) return false;
+
+    read_range: D3D12_RANGE;
+    if ID3D12Resource_Map(r.frame_constants[i], 0, *read_range, xx *r.frame_constants_mapped[i]) != S_OK {
+      #if ASSERT_ON_FAIL assert(false, "resource.Map (frame constants) failed.");
+      return false;
+    }
+  }
+  return true;
+}
+
+deinit_frame_constants :: (r: *Renderer) {
+  for * r.frame_constants {
+    if it.* { IUnknown_Release(it.*); it.* = null; }
+  }
 }
 
 release_pipeline :: (p: *Pipeline) {
