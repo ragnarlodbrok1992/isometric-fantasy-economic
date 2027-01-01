@@ -23,6 +23,7 @@ Input  :: #import "Input";
 #load "game/assets/skeletons.jai";
 #load "game/assets/animations.jai";
 #load "game/animation.jai";
+#load "game/day_night.jai";
 
 WINDOW_TITLE :: "Isometric Fantasy Economic";
 
@@ -195,8 +196,9 @@ main :: () {
 
         update_animations(dt);
         update_all_part_matrices();
+        update_day_night(dt);
 
-        if renderer_begin_frame(*renderer, CLEAR_COLOR) {
+        if renderer_begin_frame(*renderer, background_color) {
             defer renderer_end_frame(*renderer);
             defer draw_console(*renderer);
             defer text_flush(*renderer);

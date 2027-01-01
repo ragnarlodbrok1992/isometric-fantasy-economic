@@ -283,6 +283,7 @@ Console_Command :: struct {
 console_commands :: Console_Command.[
   .{"help", "lists the available commands", console_help},
   .{"anim", "anim <name> | stop | reload: play, stop or reload animations", console_anim},
+  .{"time", "time <0 to 24> | stop | run: set, stop or run the time of day", console_time},
   .{"exit", "stops the engine and quits", console_exit}
 ];
 
