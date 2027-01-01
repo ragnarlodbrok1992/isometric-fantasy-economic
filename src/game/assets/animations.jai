@@ -15,10 +15,12 @@
 
 animations := Animation.[
   .{id = .WALK, file = "animations/character/walk.anim", model = .CHARACTER},
+  .{id = .WALK_PLANTED, file = "animations/character/new_lowpoly_guy_walk_planted.anim", model = .LOW_POLY_GUY},
 ];
 
 Animation_Id :: enum {
   WALK;
+  WALK_PLANTED;
 }
 
 #assert animations.count == enum_highest_value(Animation_Id) + 1 "animations needs one entry per Animation_Id.";

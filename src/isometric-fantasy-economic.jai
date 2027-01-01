@@ -127,8 +127,10 @@ main :: () {
     lamp := add_model_instance(.GRASS_DIRT_CUBE, tile_world_center(.{2, 2}));
     lamp.light = .{offset = .{0, 0, 1.6}, radius = 4.0, color = .{2.2, 1.1, 0.35}, night_only = true};
 
-    character := add_model_instance(.CHARACTER, tile_world_center(.{4, 4}));
+    character := add_model_instance(.CHARACTER, tile_world_center(.{3, 3}));
+    low_poly_guy := add_model_instance(.LOW_POLY_GUY, tile_world_center(.{4, 4}));
     play_animation(character, .WALK);
+    play_animation(low_poly_guy, .WALK_PLANTED);
 
     defer free_model_instances();
 
