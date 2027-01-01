@@ -126,6 +126,14 @@ destroy_all_gpu_models :: (r: *Renderer) {
   }
 }
 
+Instance_Light :: struct {
+  offset: Vector3;   // From the position of the instance.
+  radius: float;
+  color: Vector3;    // Linear, and can be brighter than 1.
+  night_only: bool;  // Fades in at dusk and out at dawn.
+}
+
+
 Model_Instance :: struct {
   model: Model_Id;
   position: Vector3;
@@ -137,6 +145,8 @@ Model_Instance :: struct {
   animation_playing: bool;
 
   part_matrices: [..] Matrix4;
+
+  light: Instance_Light;
 }
 
 model_instances: [..] Model_Instance;

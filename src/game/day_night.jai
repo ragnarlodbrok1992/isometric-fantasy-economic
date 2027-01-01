@@ -14,6 +14,7 @@ BACKGROUND_DAY   :: Vector3.{0.10, 0.20, 0.40};
 BACKGROUND_NIGHT :: Vector3.{0.005, 0.01, 0.03};
 
 background_color := float.[0, 0, 0, 1];
+night_strength := 0.0;
 
 update_day_night :: (dt: float) {
   if day_time_running day_time = fmod_cycling(day_time + dt * 24 / DAY_LENGTH_SECONDS, 24);
@@ -35,6 +36,7 @@ update_day_night :: (dt: float) {
   }
 
   daylight := smooth_step(-0.2, 0.3, height);
+  night_strength = 1 - daylight;
   lighting.sky_color = lerp(SKY_NIGHT, SKY_DAY, daylight);
   lighting.ground_color = lerp(GROUND_NIGHT, GROUND_DAY, daylight);
 

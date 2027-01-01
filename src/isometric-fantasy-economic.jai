@@ -124,13 +124,13 @@ main :: () {
     defer destroy_all_gpu_models(*renderer);
 
     add_model_instance(.HELLO_WORLD_CUBE, tile_world_center(.{0, 0}));
-    add_model_instance(.GRASS_DIRT_CUBE, tile_world_center(.{2, 2}));
+    lamp := add_model_instance(.GRASS_DIRT_CUBE, tile_world_center(.{2, 2}));
+    lamp.light = .{offset = .{0, 0, 1.6}, radius = 4.0, color = .{2.2, 1.1, 0.35}, night_only = true};
+
     character := add_model_instance(.CHARACTER, tile_world_center(.{4, 4}));
     play_animation(character, .WALK);
 
     defer free_model_instances();
-
-    add_point_light(.{4.2, 2.2, 1.0}, 3.0, .{2.2, 1.1, 0.35});
 
     if !compass_init(*renderer) return;
     defer compass_shutdown(*renderer);
@@ -207,6 +207,7 @@ main :: () {
             view_projection := active_view_projection(aspect);
 
             shadow_center, shadow_radius := active_shadow_area(aspect);
+            collect_point_lights(shadow_center);
             upload_lighting(*renderer, shadow_center, shadow_radius);
 
             renderer_begin_shadow_pass(*renderer);

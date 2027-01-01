@@ -31,16 +31,38 @@ lighting := Lighting_Constants.{
   ground_color = .{0.16, 0.13, 0.10},
 };
 
-add_point_light :: (position: Vector3, radius: float, color: Vector3) -> bool {
-  if lighting.point_light_count >= MAX_POINT_LIGHTS {
-    log_error("add_point_light: all % lights are in use.", MAX_POINT_LIGHTS);
-    return false;
+collect_point_lights :: (center: Vector3) {
+  distances: [MAX_POINT_LIGHTS] float;
+  count := 0;
+
+  for * instance: model_instances {
+    light := instance.light;
+    strength := ifx light.night_only then night_strength else 1.0;
+    if light.radius <= 0 || strength <= 0 continue;
+
+    position := instance.position + light.offset;
+    distance := length(position - center);
+
+    // Keep the list sorted, nearest first.
+    slot := count;
+    while slot > 0 && distances[slot - 1] > distance  slot -= 1;
+    if slot >= MAX_POINT_LIGHTS continue;
+
+    if count < MAX_POINT_LIGHTS count += 1;
+    i := count - 1;
+    while i > slot {
+      distances[i] = distances[i - 1];
+      lighting.point_lights[i] = lighting.point_lights[i - 1];
+      i -= 1;
+    }
+
+    distances[slot] = distance;
+    lighting.point_lights[slot] = .{position = position, radius = light.radius, color = light.color * strength};
   }
 
-  lighting.point_lights[lighting.point_light_count] = .{position = position, radius = radius, color = color};
-  lighting.point_light_count += 1;
-  return true;
+  lighting.point_light_count = xx count;
 }
+
 
 // Call once per frame, before drawing anything lit. Shadows are drawn inside the
 // circle on the ground given by shadow_center and shadow_radius.
