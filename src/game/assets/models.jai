@@ -175,16 +175,16 @@ draw_model_instances :: (r: *Renderer, view_projection: Matrix4) {
     model := get_model(it.model);
     if !model.gpu.resource continue;
 
-    model_view_projection := view_projection * make_translation_matrix4(it.position);
+    model_to_world := make_translation_matrix4(it.position);
     texture := *get_texture(model.texture).gpu;
 
     if !model.has_skeleton || it.part_matrices.count != model.parts.count {
-      draw_model_mesh(r, model.gpu, model_view_projection, texture);
+      draw_model_mesh(r, model.gpu, view_projection, model_to_world, texture);
       continue;
     }
 
     for part, part_index: model.parts {
-      draw_model_mesh_range(r, model.gpu, part.first_vertex, part.vertex_count, model_view_projection * it.part_matrices[part_index], texture);
+      draw_model_mesh_range(r, model.gpu, part.first_vertex, part.vertex_count, view_projection, model_to_world * it.part_matrices[part_index], texture);
     }
   }
 }
@@ -275,10 +275,13 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
         array_add(*model.parts, .{name = copy_string(UNNAMED_MODEL_PART), first_vertex = xx model.vertices.count});
       }
 
+      normal := face_normal(positions[corners[0].position],
+                            positions[corners[1].position],
+                            positions[corners[2].position]);
       for i: int.[0, 2, 1] {
         c := corners[i];
         uv := ifx c.uv >= 0 then uvs[c.uv] else .[0, 0];
-        array_add(*model.vertices, .{positions[c.position], uv});
+        array_add(*model.vertices, .{positions[c.position], uv, normal});
       }
 
       model.parts[model.parts.count - 1].vertex_count += 3;
@@ -292,6 +295,13 @@ load_model_from_obj :: (model: *Model, file: string) -> bool {
 
   loaded = true;
   return true;
+}
+
+face_normal :: (a: [3] float, b: [3] float, c: [3] float) -> [3] float {
+  edge1 := Vector3.{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+  edge2 := Vector3.{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+  n := normalize(cross(edge1, edge2));
+  return .[n.x, n.y, n.z];
 }
 
 Obj_Corner :: struct {

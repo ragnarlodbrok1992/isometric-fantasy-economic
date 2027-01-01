@@ -19,6 +19,7 @@ Vertex_World :: struct {
 Vertex_Model :: struct {
   position: [3] float;
   uv: [2] float;
+  normal: [3] float;
 }
 
 Vertex_Text :: struct {
@@ -28,7 +29,7 @@ Vertex_Text :: struct {
 }
 
 #assert size_of(Vertex_World) == 24;
-#assert size_of(Vertex_Model) == 20;
+#assert size_of(Vertex_Model) == 32;
 #assert size_of(Vertex_NDC) == 20;
 #assert size_of(Vertex_Text) == 32;
 
@@ -45,6 +46,7 @@ VERTEX_WORLD_LAYOUT :: Vertex_Attribute.[
 VERTEX_MODEL_LAYOUT :: Vertex_Attribute.[
   .{"POSITION", .FLOAT3, 0},
   .{"TEXCOORD", .FLOAT2, 12},
+  .{"NORMAL",   .FLOAT3, 20},
 ];
 
 VERTEX_TEXT_LAYOUT :: Vertex_Attribute.[
@@ -67,7 +69,7 @@ rendering_init :: (r: *Renderer) -> bool {
     if !ok return false;
     model_uv_pipeline, ok = renderer_create_pipeline(r, MODEL_UV_SHADER_HLSL, VERTEX_MODEL_LAYOUT, root_constant_count = 16, depth_test = true);
     if !ok return false;
-    model_texture_pipeline, ok = renderer_create_pipeline(r, MODEL_TEXTURE_SHADER_HLSL, VERTEX_MODEL_LAYOUT, root_constant_count = 16, uses_texture = true, depth_test = true);
+    model_texture_pipeline, ok = renderer_create_pipeline(r, tprint("%1%2", LIGHTING_HLSL, MODEL_TEXTURE_SHADER_HLSL), VERTEX_MODEL_LAYOUT, root_constant_count = 32, uses_texture = true, depth_test = true, uses_frame_constants = true);
     if !ok return false;
     text_pipeline, ok = renderer_create_pipeline(r, TEXT_SHADER_HLSL, VERTEX_TEXT_LAYOUT, root_constant_count = 2, uses_texture = true, blend = .ALPHA);
     if !ok return false;
@@ -138,12 +140,14 @@ draw_model_mesh_uv :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4
   renderer_draw(r, model_uv_pipeline, vb, view_projection.floats);
 }
 
-draw_model_mesh :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4, texture: *Gpu_Texture) {
-  renderer_draw(r, model_texture_pipeline, vb, view_projection.floats, texture);
+draw_model_mesh :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4, model_to_world: Matrix4, texture: *Gpu_Texture) {
+  draw_model_mesh_range(r, vb, 0, vb.vertex_count, view_projection, model_to_world, texture);
 }
 
-draw_model_mesh_range :: (r: *Renderer, vb: Vertex_Buffer, first_vertex: u32, vertex_count: u32, view_projection: Matrix4, texture: *Gpu_Texture) {
-  renderer_draw_range(r, model_texture_pipeline, vb, first_vertex, vertex_count, view_projection.floats, texture);
+draw_model_mesh_range :: (r: *Renderer, vb: Vertex_Buffer, first_vertex: u32, vertex_count: u32, view_projection: Matrix4, model_to_world: Matrix4, texture: *Gpu_Texture) {
+  matrices := Matrix4.[view_projection * model_to_world, model_to_world];
+  constants: [] float = .{data = xx matrices.data, count = 32};
+  renderer_draw_range(r, model_texture_pipeline, vb, first_vertex, vertex_count, constants, texture);
 }
 
 draw_world_lines :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4) {

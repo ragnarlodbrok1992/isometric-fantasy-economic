@@ -225,38 +225,43 @@ float4 PSMain(PSInput input) : SV_TARGET
 DONE;
 
 MODEL_TEXTURE_SHADER_HLSL :: #string DONE
-cbuffer Camera : register(b0)
+
+cbuffer Draw : register(b0)
 {
-  row_major float4x4 view_projection;
+  row_major float4x4 model_view_projection;
+  row_major float4x4 model_to_world;
 };
 
 Texture2D model_texture : register(t0);
 SamplerState model_sampler : register(s0);
 
-struct VSInput
-{
+struct VSInput {
   float3 position : POSITION;
   float2 uv : TEXCOORD;
+  float3 normal : NORMAL;
 };
 
-struct PSInput
-{
+struct PSInput {
   float4 position : SV_POSITION;
   float2 uv : TEXCOORD0;
+  float3 world_position : TEXCOORD1;
+  float3 normal : NORMAL;
 };
 
-PSInput VSMain(VSInput input)
-{
+PSInput VSMain(VSInput input) {
   PSInput result;
-  result.position = mul(view_projection, float4(input.position, 1.0));
+  result.position = mul(model_view_projection, float4(input.position, 1.0));
   result.uv = input.uv;
+  result.world_position = mul(model_to_world, float4(input.position, 1.0)).xyz;
+  result.normal = mul((float3x3) model_to_world, input.normal);
 
   return result;
 }
 
-float4 PSMain(PSInput input) : SV_TARGET
-{
-  return model_texture.Sample(model_sampler, input.uv);
+float4 PSMain(PSInput input) : SV_TARGET {
+  float4 albedo = model_texture.Sample(model_sampler, input.uv);
+  float3 light = light_at(input.world_position, normalize(input.normal));
+  return float4(albedo.rgb * light, albedo.a);
 }
 
 DONE;
