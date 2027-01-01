@@ -71,6 +71,8 @@ rendering_init :: (r: *Renderer) -> bool {
     if !ok return false;
     model_texture_pipeline, ok = renderer_create_pipeline(r, tprint("%1%2", LIGHTING_HLSL, MODEL_TEXTURE_SHADER_HLSL), VERTEX_MODEL_LAYOUT, root_constant_count = 32, uses_texture = true, depth_test = true, uses_frame_constants = true);
     if !ok return false;
+    shadow_pipeline, ok = renderer_create_pipeline(r, SHADOW_SHADER_HLSL, VERTEX_MODEL_LAYOUT, root_constant_count = 16, depth_test = true, depth_only = true);
+    if !ok return false;
     text_pipeline, ok = renderer_create_pipeline(r, TEXT_SHADER_HLSL, VERTEX_TEXT_LAYOUT, root_constant_count = 2, uses_texture = true, blend = .ALPHA);
     if !ok return false;
 
@@ -85,7 +87,7 @@ rendering_shutdown :: (r: *Renderer) {
   array_reset(*text_vertices);
   renderer_destroy_dynamic_vertex_buffer(r, *text_buffer);
   renderer_destroy_pipeline(r, *text_pipeline);
-
+  renderer_destroy_pipeline(r, *shadow_pipeline);
   renderer_destroy_pipeline(r, *model_texture_pipeline);
   renderer_destroy_pipeline(r, *model_uv_pipeline);
 
@@ -148,6 +150,10 @@ draw_model_mesh_range :: (r: *Renderer, vb: Vertex_Buffer, first_vertex: u32, ve
   matrices := Matrix4.[view_projection * model_to_world, model_to_world];
   constants: [] float = .{data = xx matrices.data, count = 32};
   renderer_draw_range(r, model_texture_pipeline, vb, first_vertex, vertex_count, constants, texture);
+}
+
+draw_model_shadow_range :: (r: *Renderer, vb: Vertex_Buffer, first_vertex: u32, vertex_count: u32, model_to_sun: Matrix4) {
+  renderer_draw_range(r, shadow_pipeline, vb, first_vertex, vertex_count, model_to_sun.floats);
 }
 
 draw_world_lines :: (r: *Renderer, vb: Vertex_Buffer, view_projection: Matrix4) {
@@ -243,6 +249,7 @@ world_lines_pipeline: Pipeline;
 
 model_uv_pipeline: Pipeline;
 model_texture_pipeline: Pipeline;
+shadow_pipeline: Pipeline;
 
 text_pipeline: Pipeline;
 

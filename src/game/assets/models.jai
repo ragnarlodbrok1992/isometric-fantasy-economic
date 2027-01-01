@@ -189,6 +189,25 @@ draw_model_instances :: (r: *Renderer, view_projection: Matrix4) {
   }
 }
 
+
+draw_model_shadows :: (r: *Renderer, sun_view_projection: Matrix4) {
+  for model_instances {
+    model := get_model(it.model);
+    if !model.gpu.resource continue;
+
+    model_to_sun := sun_view_projection * make_translation_matrix4(it.position);
+
+    if !model.has_skeleton || it.part_matrices.count != model.parts.count {
+      draw_model_shadow_range(r, model.gpu, 0, model.gpu.vertex_count, model_to_sun);
+      continue;
+    }
+
+    for part, part_index: model.parts {
+      draw_model_shadow_range(r, model.gpu, part.first_vertex, part.vertex_count, model_to_sun * it.part_matrices[part_index]);
+    }
+  }
+}
+
 load_model_from_obj :: (model: *Model, file: string) -> bool {
   text, read_ok := read_entire_file(file);
   if !read_ok {

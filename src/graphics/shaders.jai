@@ -119,18 +119,39 @@ cbuffer Lighting : register(b1)
   float3 sun_color;
   float pad0;
   float3 sky_color;
-  float pad1;
+  float shadow_texel_uv;
   float3 ground_color;
-  float pad2;
+  float shadow_normal_offset;
+
+  row_major float4x4 sun_view_projection;
 
   Point_Light point_lights[MAX_POINT_LIGHTS];
 };
+
+Texture2D<float> shadow_map : register(t1);
+SamplerComparisonState shadow_sampler : register(s1);
+
+float sun_visibility(float3 position, float3 normal) {
+  // Starting slightly off the surface stops it from shadowing itself.
+  float3 start = position + normal * shadow_normal_offset;
+  float3 ndc = mul(sun_view_projection, float4(start, 1.0)).xyz;
+  float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+
+  // The average of 3x3 samples gives a soft edge.
+  float visibility = 0.0;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      visibility += shadow_map.SampleCmpLevelZero(shadow_sampler, uv + float2(x, y) * shadow_texel_uv, ndc.z);
+    }
+  }
+  return visibility / 9.0;
+}
 
 float3 light_at(float3 position, float3 normal)
 {
   float3 light = lerp(ground_color, sky_color, normal.z * 0.5 + 0.5);
 
-  light += sun_color * saturate(dot(normal, to_sun));
+  light += sun_color * saturate(dot(normal, to_sun)) * sun_visibility(position, normal);
 
   for (uint i = 0; i < point_light_count; i++) {
     float3 to_light = point_lights[i].position - position;
@@ -264,6 +285,18 @@ float4 PSMain(PSInput input) : SV_TARGET {
   return float4(albedo.rgb * light, albedo.a);
 }
 
+DONE;
+
+SHADOW_SHADER_HLSL :: #string DONE
+cbuffer Draw : register(b0)
+{
+  row_major float4x4 model_to_sun;
+};
+
+float4 VSMain(float3 position : POSITION) : SV_POSITION
+{
+  return mul(model_to_sun, float4(position, 1.0));
+}
 DONE;
 
 TEXT_SHADER_HLSL :: #string DONE

@@ -204,7 +204,13 @@ main :: () {
             aspect := cast(float) WINDOW_WIDTH / max(WINDOW_HEIGHT, 1);
             view_projection := active_view_projection(aspect);
 
-            upload_lighting(*renderer);
+            shadow_center, shadow_radius := active_shadow_area(aspect);
+            upload_lighting(*renderer, shadow_center, shadow_radius);
+
+            renderer_begin_shadow_pass(*renderer);
+            draw_model_shadows(*renderer, lighting.sun_view_projection);
+            renderer_end_shadow_pass(*renderer);
+
             draw_tiles(*renderer, view_projection);
             draw_model_instances(*renderer, view_projection);
             draw_selection(*renderer, view_projection);

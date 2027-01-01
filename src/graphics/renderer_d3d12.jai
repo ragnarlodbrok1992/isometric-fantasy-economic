@@ -16,6 +16,8 @@ DSV_FORMAT                 :: DXGI_FORMAT.D32_FLOAT;
 DEPTH_CLEAR_VALUE          :: 1.0;
 MAX_SRV_DESCRIPTORS        : u32 : 64;
 FRAME_CONSTANTS_SIZE       : u32 : 4096; // Multiple of 256!
+SHADOW_MAP_SIZE            : u32 : 2048;
+SHADOW_SLOPE_BIAS          :: 2.0;
 
 Renderer_Config :: struct {
     vsync: bool = false;
@@ -31,6 +33,7 @@ Pipeline :: struct {
     texture_root_index: u32;
     uses_frame_constants: bool;
     frame_constants_root_index: u32;
+    shadow_map_root_index: u32;
     lines: bool;
 }
 
@@ -128,6 +131,10 @@ Renderer :: struct {
     frame_constants_mapped: [FRAME_COUNT] *u8;
     frame_constants_frame: u64;
 
+    shadow_map: *ID3D12Resource;
+    shadow_dsv_heap: *ID3D12DescriptorHeap;
+    shadow_map_gpu_handle: D3D12_GPU_DESCRIPTOR_HANDLE;
+
     // Valid between renderer_begin_frame and renderer_end_frame
     cmd: *ID3D12GraphicsCommandList;
 }
@@ -147,7 +154,8 @@ renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, config := R
        && init_render_context(r)
        && init_command_encoder(r)
        && init_srv_heap(r)
-       && init_frame_constants(r);
+       && init_frame_constants(r)
+       && init_shadow_map(r);
 
     if !ok renderer_shutdown(r);
     return ok;
@@ -156,6 +164,7 @@ renderer_init :: (r: *Renderer, hwnd: HWND, width: u32, height: u32, config := R
 // Safe to call after a partial init: every release checks for null.
 renderer_shutdown :: (r: *Renderer) {
     queue_wait_idle(r);
+    deinit_shadow_map(r);
     deinit_frame_constants(r);
     deinit_srv_heap(r);
     deinit_command_encoder(r);
@@ -213,22 +222,12 @@ renderer_begin_frame :: (r: *Renderer, clear_color: [4] float) -> bool {
     heap := r.srv_heap;
     ID3D12GraphicsCommandList_SetDescriptorHeaps(r.cmd, 1, *heap);
 
-    viewport: D3D12_VIEWPORT;
-    viewport.Width    = xx r.width;
-    viewport.Height   = xx r.height;
-    viewport.MaxDepth = 1.0;
-    ID3D12GraphicsCommandList_RSSetViewports(r.cmd, 1, *viewport);
-
-    scissor: D3D12_RECT;
-    scissor.right  = xx r.width;
-    scissor.bottom = xx r.height;
-    ID3D12GraphicsCommandList_RSSetScissorRects(r.cmd, 1, *scissor);
-
     transition_backbuffer(r, .PRESENT, .RENDER_TARGET);
+    bind_main_target(r);
 
     rtv_handle := current_rtv_handle(r);
     dsv_handle := ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(r.dsv_heap);
-    ID3D12GraphicsCommandList_OMSetRenderTargets(r.cmd, 1, *rtv_handle, .FALSE, *dsv_handle);
+
     color := clear_color;
     ID3D12GraphicsCommandList_ClearRenderTargetView(r.cmd, rtv_handle, *color, 0, null);
     ID3D12GraphicsCommandList_ClearDepthStencilView(r.cmd, dsv_handle, .DEPTH, DEPTH_CLEAR_VALUE, 0, 0, null);
@@ -251,16 +250,32 @@ renderer_end_frame :: (r: *Renderer) {
     present(r);
 }
 
+renderer_begin_shadow_pass :: (r: *Renderer) {
+  assert(r.cmd != null, "renderer_begin_shadow_pass called outside begin/end frame.");
+  transition_shadow_map(r, .PIXEL_SHADER_RESOURCE, .DEPTH_WRITE);
+  set_viewport(r, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+
+  dsv_handle := ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(r.shadow_dsv_heap);
+  ID3D12GraphicsCommandList_OMSetRenderTargets(r.cmd, 0, null, .FALSE, *dsv_handle);
+  ID3D12GraphicsCommandList_ClearDepthStencilView(r.cmd, dsv_handle, .DEPTH, DEPTH_CLEAR_VALUE, 0, 0, null);
+}
+
+renderer_end_shadow_pass :: (r: *Renderer) {
+  transition_shadow_map(r, .DEPTH_WRITE, .PIXEL_SHADER_RESOURCE);
+  bind_main_target(r);
+}
+
 // ---------------------------------------------------------------------------
 // Part 3: resources and draw calls (used by rendering.jai, API-neutral signatures)
 // ---------------------------------------------------------------------------
 
 renderer_create_pipeline :: (r: *Renderer,
                              shader_source: string, layout: [] Vertex_Attribute,
-                             root_constant_count: u32 = 0, blend := Blend_Mode.OPAQUE, uses_texture := false, depth_test := false, lines := false, uses_frame_constants := false)
+                             root_constant_count: u32 = 0, blend := Blend_Mode.OPAQUE,
+                             uses_texture := false, depth_test := false, lines := false, uses_frame_constants := false, depth_only := false)
                              -> Pipeline, bool {
     p: Pipeline;
-    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, blend, depth_test, lines, uses_frame_constants, *p) {
+    if !create_pipeline(r, shader_source, layout, root_constant_count, uses_texture, blend, depth_test, lines, uses_frame_constants, depth_only, *p) {
         release_pipeline(*p);
         return .{}, false;
     }
@@ -382,6 +397,7 @@ renderer_draw_range :: (r: *Renderer, p: Pipeline, vb: Vertex_Buffer, first_vert
       assert(r.frame_constants_frame == r.submit_counter + 1, "renderer_draw: call renderer_set_frame_constants first in every frame.");
       address := ID3D12Resource_GetGPUVirtualAddress(r.frame_constants[r.active_frame_index]);
       ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(r.cmd, p.frame_constants_root_index, address);
+      ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(r.cmd, p.shadow_map_root_index, r.shadow_map_gpu_handle);
     }
     
     ID3D12GraphicsCommandList_IASetPrimitiveTopology(r.cmd, ifx p.lines then .LINELIST else .TRIANGLELIST);
@@ -438,6 +454,37 @@ transition_backbuffer :: (r: *Renderer, before: D3D12_RESOURCE_STATES, after: D3
     barrier.Transition.StateAfter  = after;
     barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
     ID3D12GraphicsCommandList_ResourceBarrier(r.cmd, 1, *barrier);
+}
+
+transition_shadow_map :: (r: *Renderer, before: D3D12_RESOURCE_STATES, after: D3D12_RESOURCE_STATES) {
+  barrier: D3D12_RESOURCE_BARRIER;
+  barrier.Type = .TRANSITION;
+  barrier.Flags = .NONE;
+  barrier.Transition.pResource = r.shadow_map;
+  barrier.Transition.StateBefore = before;
+  barrier.Transition.StateAfter = after;
+  barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+  ID3D12GraphicsCommandList_ResourceBarrier(r.cmd, 1, *barrier);
+}
+
+set_viewport :: (r: *Renderer, width: u32, height: u32) {
+  viewport: D3D12_VIEWPORT;
+  viewport.Width = xx width;
+  viewport.Height = xx height;
+  viewport.MaxDepth = 1.0;
+  ID3D12GraphicsCommandList_RSSetViewports(r.cmd, 1, *viewport);
+
+  scissor: D3D12_RECT;
+  scissor.right = xx width;
+  scissor.bottom = xx height;
+  ID3D12GraphicsCommandList_RSSetScissorRects(r.cmd, 1, *scissor);
+}
+
+bind_main_target :: (r: *Renderer) {
+  set_viewport(r, r.width, r.height);
+  rtv_handle := current_rtv_handle(r);
+  dsv_handle := ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(r.dsv_heap);
+  ID3D12GraphicsCommandList_OMSetRenderTargets(r.cmd, 1, *rtv_handle, .FALSE, *dsv_handle);
 }
 
 init_backend :: (r: *Renderer) -> bool {
@@ -676,13 +723,13 @@ init_render_context :: (r: *Renderer) -> bool {
 
 create_pipeline :: (r: *Renderer,
                     shader_source: string, layout: [] Vertex_Attribute,
-                    root_constant_count: u32, uses_texture: bool, blend: Blend_Mode, depth_test: bool, lines: bool, uses_frame_constants: bool,
+                    root_constant_count: u32, uses_texture: bool, blend: Blend_Mode, depth_test: bool, lines: bool, uses_frame_constants: bool, depth_only: bool,
                     p: *Pipeline) -> bool {
     log("create_pipeline...");
     // A root signature holds at most 64 32-bit values in total.
     #if ASSERT_ON_FAIL assert(root_constant_count <= 64, "create_pipeline: too many root constants (%).", root_constant_count);
 
-    root_parameters: [3] D3D12_ROOT_PARAMETER;
+    root_parameters: [4] D3D12_ROOT_PARAMETER;
     num_parameters: u32 = 0;
 
     if root_constant_count > 0 {
@@ -712,6 +759,9 @@ create_pipeline :: (r: *Renderer,
       num_parameters += 1;
     }
 
+    shadow_map_range := texture_range;
+    shadow_map_range.BaseShaderRegister = 1;
+
     if uses_frame_constants {
       p.frame_constants_root_index = num_parameters;
       param := *root_parameters[num_parameters];
@@ -719,6 +769,14 @@ create_pipeline :: (r: *Renderer,
       param.Descriptor.ShaderRegister = 1;
       param.Descriptor.RegisterSpace = 0;
       param.ShaderVisibility = .ALL;
+      num_parameters += 1;
+
+      p.shadow_map_root_index = num_parameters;
+      param = *root_parameters[num_parameters];
+      param.ParameterType = .DESCRIPTOR_TABLE;
+      param.DescriptorTable.NumDescriptorRanges = 1;
+      param.DescriptorTable.pDescriptorRanges = *shadow_map_range;
+      param.ShaderVisibility = .PIXEL;
       num_parameters += 1;
     }
 
@@ -737,15 +795,26 @@ create_pipeline :: (r: *Renderer,
     sampler.RegisterSpace = 0;
     sampler.ShaderVisibility = .PIXEL;
 
+    shadow_sampler := sampler;
+    shadow_sampler.Filter = .COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+    shadow_sampler.AddressU = .BORDER;
+    shadow_sampler.AddressV = .BORDER;
+    shadow_sampler.AddressW = .BORDER;
+    shadow_sampler.ComparisonFunc = .LESS_EQUAL;
+    shadow_sampler.BorderColor = .OPAQUE_WHITE;
+    shadow_sampler.ShaderRegister = 1;
+
     root_signature_desc: D3D12_ROOT_SIGNATURE_DESC;
     root_signature_desc.Flags = .ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     if num_parameters > 0 {
       root_signature_desc.NumParameters = num_parameters;
       root_signature_desc.pParameters = root_parameters.data;
     }
-    if uses_texture {
-      root_signature_desc.NumStaticSamplers = 1;
-      root_signature_desc.pStaticSamplers = *sampler;
+
+    samplers := D3D12_STATIC_SAMPLER_DESC.[sampler, shadow_sampler];
+    if uses_texture || uses_frame_constants {
+      root_signature_desc.NumStaticSamplers = samplers.count;
+      root_signature_desc.pStaticSamplers = samplers.data;
     }
 
     p.root_constant_count = root_constant_count;
@@ -768,7 +837,9 @@ create_pipeline :: (r: *Renderer,
 
     vs_bytecode, vs_success := compile_shader(shader_source, "VSMain", "vs_5_0");
     defer free(vs_bytecode);
-    ps_bytecode, ps_success := compile_shader(shader_source, "PSMain", "ps_5_0");
+    ps_bytecode: string;
+    ps_success := true;
+    if !depth_only ps_bytecode, ps_success = compile_shader(shader_source, "PSMain", "ps_5_0");
     defer free(ps_bytecode);
     if !vs_success || !ps_success {
         #if ASSERT_ON_FAIL assert(false, "compile_shader failed.");
@@ -848,8 +919,13 @@ create_pipeline :: (r: *Renderer,
       de.DepthStencilState.DepthEnable = .FALSE;
     }
 
-    de.NumRenderTargets = 1;
-    de.RTVFormats[0] = RTV_FORMAT;
+    if depth_only {
+      de.NumRenderTargets = 0;
+      de.RasterizerState.SlopeScaledDepthBias = SHADOW_SLOPE_BIAS;
+    } else {
+      de.NumRenderTargets = 1;
+      de.RTVFormats[0] = RTV_FORMAT;
+    }
     de.DSVFormat = DSV_FORMAT;
 
     if ID3D12Device_CreateGraphicsPipelineState(r.device, *de, *uid(ID3D12PipelineState_UUID), xx *p.pso) != S_OK {
@@ -1001,6 +1077,63 @@ deinit_frame_constants :: (r: *Renderer) {
   for * r.frame_constants {
     if it.* { IUnknown_Release(it.*); it.* = null; }
   }
+}
+
+init_shadow_map :: (r: *Renderer) -> bool {
+  heap_desc: D3D12_DESCRIPTOR_HEAP_DESC;
+  heap_desc.NumDescriptors = 1;
+  heap_desc.Type = .DSV;
+  heap_desc.Flags = .NONE;
+  if ID3D12Device_CreateDescriptorHeap(r.device, *heap_desc, *uid(ID3D12DescriptorHeap_UUID), xx *r.shadow_dsv_heap) != S_OK {
+    #if ASSERT_ON_FAIL assert(false, "device.CreateDescriptorHeap (shadow map) failed.");
+    return false;
+  }
+
+  heap_props: D3D12_HEAP_PROPERTIES;
+  heap_props.Type = .DEFAULT;
+
+  desc: D3D12_RESOURCE_DESC;
+  desc.Dimension = .TEXTURE2D;
+  desc.Width = SHADOW_MAP_SIZE;
+  desc.Height = SHADOW_MAP_SIZE;
+  desc.DepthOrArraySize = 1;
+  desc.MipLevels = 1;
+  desc.Format = .R32_TYPELESS;
+  desc.SampleDesc.Count = 1;
+  desc.Layout = .UNKNOWN;
+  desc.Flags = .ALLOW_DEPTH_STENCIL;
+
+  clear_value: D3D12_CLEAR_VALUE;
+  clear_value.Format = DSV_FORMAT;
+  clear_value.DepthStencil.Depth = DEPTH_CLEAR_VALUE;
+
+  if ID3D12Device_CreateCommittedResource(r.device, *heap_props, .NONE, *desc, .PIXEL_SHADER_RESOURCE, *clear_value, *uid(ID3D12Resource_UUID), xx *r.shadow_map) != S_OK {
+    #if ASSERT_ON_FAIL assert(false, "device.CreateCommittedResource (shadow map) failed.");
+    return false;
+  }
+
+  dsv_desc: D3D12_DEPTH_STENCIL_VIEW_DESC;
+  dsv_desc.Format = DSV_FORMAT;
+  dsv_desc.ViewDimension = .TEXTURE2D;
+  dsv_handle := ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(r.shadow_dsv_heap);
+  ID3D12Device_CreateDepthStencilView(r.device, r.shadow_map, *dsv_desc, dsv_handle);
+
+  slot, srv_cpu_handle, srv_gpu_handle, slot_ok := allocate_srv_slot(r);
+  if !slot_ok return false;
+  r.shadow_map_gpu_handle = srv_gpu_handle;
+
+  srv: D3D12_SHADER_RESOURCE_VIEW_DESC;
+  srv.Format = .R32_FLOAT;
+  srv.ViewDimension = .TEXTURE2D;
+  srv.Shader4ComponentMapping = xx D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING();
+  srv.Texture2D.MipLevels = 1;
+  ID3D12Device_CreateShaderResourceView(r.device, r.shadow_map, *srv, srv_cpu_handle);
+  return true;
+}
+
+deinit_shadow_map :: (r: *Renderer) {
+  if r.shadow_map      { IUnknown_Release(r.shadow_map);      r.shadow_map = null; }
+  if r.shadow_dsv_heap { IUnknown_Release(r.shadow_dsv_heap); r.shadow_dsv_heap = null; }
 }
 
 release_pipeline :: (p: *Pipeline) {
